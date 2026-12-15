@@ -999,12 +999,14 @@ export function createModuleRegistry({
   }
 
   // Leaving developer mode never touches the developer's directory; the earlier store copy (if any) takes over again.
-  function unmountDev(id) {
+  async function unmountDev(id) {
+    if (!isValidModuleId(id)) throw new Error(`无效的插件标识: ${id}`);
     updateManifest(m => {
       const mounts = { ...(m.devMounts || {}) };
       delete mounts[id];
       m.devMounts = mounts;
     });
+    if (typeof onModulesChanged === 'function') await onModulesChanged({ action: 'unmountDev', id, activeIds: activeIds() });
     return listModules();
   }
 
