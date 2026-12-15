@@ -922,3 +922,34 @@ test('Page renders built-in Mobile Link top tab and Proposal A Plugin Marketplac
   assert.equal(findNodes(previewPane, n => n.props?.['data-testid'] === 'agy-market-preview-install-optics').length, 1);
 });
 
+test('plugin downloads retry once on transient mid-stream aborted reset', async t => {
+  const s = makeSandbox();
+  t.after(s.clean);
+  const gh = { release: release(signer, [{ id: 'optics', version: '3.0.1', bytes: optics('3.0.1') }]) };
+  const { fetcher: baseFetcher } = fakeGithub(gh);
+  let bundleAttempts = 0;
+  const flakyFetcher = async (url, opts) => {
+    const res = await baseFetcher(url, opts);
+    if (String(url).includes('.bundle.gz') && bundleAttempts++ === 0) {
+      return {
+        ok: res.ok,
+        status: res.status,
+        url: res.url,
+        headers: res.headers,
+        body: {
+          async *[Symbol.asyncIterator]() {
+            yield Buffer.from('partial');
+            throw Object.assign(new Error('aborted'), { code: 'ECONNRESET' });
+          }
+        }
+      };
+    }
+    return res;
+  };
+  const reg = makeRegistry(s, { version: '1.6.1', fetcher: flakyFetcher });
+  const installed = await reg.installModule('optics');
+  assert.equal(installed.delivery, 'online');
+  assert.equal(bundleAttempts, 2);
+  assert.equal(reg.moduleManifest('optics').version, '3.0.1');
+});
+
