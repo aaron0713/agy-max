@@ -103,20 +103,34 @@ test('the available-update prompt stays selectable if copying fails and never st
   }
 });
 
-test('Page header renders the Antigravity Max lightning logo beside the title',()=>{
-  const states=[];let index=0;
+test('Page header renders the Antigravity Max lightning logo beside the title and toggles master switch on click',()=>{
+  const states=[];let index=0;let enabled=true;const changes=[];
   const React={createElement:(type,props,...children)=>type?.name==='PageContent'?type({...(props||{}),children}):({type,props:props||{},children}),Fragment:'fragment',useState:initial=>{const n=index++;if(!(n in states))states[n]=typeof initial==='function'?initial():initial;return[states[n],value=>{states[n]=typeof value==='function'?value(states[n]):value;}];},useEffect(){},useRef:v=>({current:v}),useSyncExternalStore:()=>0,useCallback:fn=>fn};
   const context=vm.createContext({React,__agyLogoUrl:'data:image/svg+xml;base64,PHN2Zy8+',document:{createElement:()=>({dataset:{},remove(){}}),head:{append(){}}},URL,setInterval:()=>1,clearInterval(){},UP:'row',TP:'card',VP:'section',Uy:'button',XP:'switch',k0:'disclosure',dq:'icon',Sy:'tooltip'});
   vm.runInContext(readFileSync(new URL('../lib/native-panels.js',import.meta.url),'utf8'),context);
-  const panels=context.__agyPanels({version:'1.4.9',t:v=>v,options:()=>({enabled:true,language:'zh-CN'}),dashboard:()=>null,loadDashboard:async()=>{},subscribe:()=>()=>{},revision:()=>0});
-  const tree=panels.Page();
+  const panels=context.__agyPanels({version:'1.4.9',t:v=>v,options:()=>({enabled,language:'zh-CN'}),change:async patch=>{changes.push(patch);if('enabled' in patch)enabled=patch.enabled;},dashboard:()=>null,loadDashboard:async()=>{},subscribe:()=>()=>{},revision:()=>0});
   const find=(node,pred)=>{if(!node||typeof node!=='object')return null;if(pred(node))return node;for(const c of [].concat(node.children||[])){const hit=find(c,pred);if(hit)return hit;}return null;};
+  const tree=panels.Page();
   const brand=find(tree,n=>n.props?.className==='pt-brand');
   assert.ok(brand);
+  assert.equal(brand.type,'button');
+  assert.equal(brand.props.role,'switch');
+  assert.equal(brand.props['aria-checked'],true);
+  assert.equal(brand.props['data-enabled'],'true');
+  assert.equal(brand.props['data-testid'],'agy-setting-enabled');
   const logo=find(brand,n=>n.props?.['data-testid']==='agy-brand-logo');
   assert.ok(logo);
   assert.equal(logo.type,'img');
   assert.equal(logo.props.src,'data:image/svg+xml;base64,PHN2Zy8+');
   const title=find(brand,n=>n.type==='h1');
   assert.equal(title?.children?.[0],'Antigravity Max');
+  brand.props.onClick();
+  assert.deepEqual(changes.map(c=>c.enabled),[false]);
+  index=0;
+  const pausedTree=panels.Page();
+  const pausedBrand=find(pausedTree,n=>n.props?.className==='pt-brand');
+  assert.equal(pausedBrand.props['aria-checked'],false);
+  assert.equal(pausedBrand.props['data-enabled'],'false');
+  pausedBrand.props.onClick();
+  assert.deepEqual(changes.map(c=>c.enabled),[false,true]);
 });
