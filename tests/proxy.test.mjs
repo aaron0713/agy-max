@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import https from 'node:https';
+import { checkForUpdates } from '../lib/updates.mjs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -156,9 +157,9 @@ test('the OS system proxy is read from reg/scutil output and used only when sett
   assert.equal(resolveEffectiveProxyConfig({ dataDir, env: {}, systemProxy }).proxyUrl, 'http://127.0.0.1:7897');
 });
 
-test('httpsRequestThroughProxy defaults to Connection: keep-alive and closes the CONNECT tunnel after draining', async t => {
+for (const status of [200, 503]) test(`CONNECT tunnel closes after ${status === 200 ? 'draining the download' : 'rejecting a large error response'}`, async t => {
   const psk = Buffer.alloc(16, 7);
-  const payload = Buffer.from('a'.repeat(32 * 1024));
+  const payload = Buffer.alloc((status === 200 ? 32 : 512) * 1024, 65);
   let seenConnection = '';
   const upstream = https.createServer({
     minVersion: 'TLSv1.2',
@@ -167,7 +168,7 @@ test('httpsRequestThroughProxy defaults to Connection: keep-alive and closes the
     pskCallback: () => psk
   }, (req, res) => {
     seenConnection = String(req.headers.connection || '');
-    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.length) });
+    res.writeHead(status, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.length) });
     res.write(payload.subarray(0, 16 * 1024));
     setTimeout(() => res.end(payload.subarray(16 * 1024)), 20);
   });
@@ -212,13 +213,22 @@ test('httpsRequestThroughProxy defaults to Connection: keep-alive and closes the
       checkServerIdentity: () => undefined
     }
   });
-  assert.equal(res.status, 200);
-  const body = Buffer.from(await res.arrayBuffer());
-  assert.equal(body.length, payload.length);
-  assert.ok(body.equals(payload));
+  assert.equal(res.status, status);
+  if (status === 200) {
+    const body = Buffer.from(await res.arrayBuffer());
+    assert.ok(body.equals(payload));
+  } else {
+    await assert.rejects(checkForUpdates({ currentVersion: '1.6.1', fetcher: async () => res }), /更新服务暂时不可用/);
+  }
   assert.equal(seenConnection.toLowerCase(), 'keep-alive');
-  await Promise.race([
-    tunnelClosed,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('CONNECT tunnel did not close after response drain')), 2000))
-  ]);
+  let timer;
+  try {
+    await Promise.race([
+      tunnelClosed,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('CONNECT tunnel did not close')), 2000); })
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await res.body.cancel().catch(() => {});
+  }
 });

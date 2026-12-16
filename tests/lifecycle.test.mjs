@@ -777,3 +777,13 @@ test('purge fails closed on unreadable manifest or broken uninstall hook and sup
     assert.ok(!existsSync(index));
   }finally{delete globalThis.__allowFixtureCleanup;s.clean();}
 });
+
+test('update downloads cancel rejected responses without masking the original failure', async () => {
+  const asset = { url: 'https://github.com/test/repo/releases/download/v1/bundle', sha256: '0'.repeat(64) };
+  for (const [ok, url, reason] of [[false, asset.url, /下载安装包失败/], [true, 'https://untrusted.example/file', /跳转地址无效/]]) {
+    let cancelled = 0;
+    const fetcher = async () => ({ ok, url, body: { async cancel() { cancelled++; throw Error('closed'); } } });
+    await assert.rejects(fetchVerifiedUpdatePackage(asset, '1.6.2', { fetcher }), reason);
+    assert.equal(cancelled, 1);
+  }
+});
