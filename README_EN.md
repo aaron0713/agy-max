@@ -28,7 +28,7 @@
   </p>
 </div>
 
-v1.6.0 moves to **Plugin API 4** (installed plugins upgrade to compatible signed builds), adds a built-in top-bar **Mobile Link** tab, and redesigns **Settings** into an online-searchable **Plugin Marketplace**. [Full v1.6.0 release notes](docs/releases/v1.6.0.md#english)
+**v1.6.2 restores the Max panel on Antigravity 2.41.1.** If the panel cannot open, [download the ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.2/agy-max-v1.6.2.zip) and install it over the existing copy. Keep the old installation in place to preserve your settings. [Release notes](docs/releases/v1.6.2.md#english)
 
 Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, checkpoints and results persisted on Google Drive. Shutdown is manual by default. [Setup and runtime recovery guide (Chinese)](docs/colab-workspace.md).
 
@@ -92,10 +92,10 @@ A fresh installation includes only the core. The Plugin Marketplace offers five 
 ### Core
 
 - **Lightweight core + separate plugin repository (10 plugins)**: The core package no longer carries any plugin; plugins live in [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) and are released on their own. A fresh install has only the core; the Modules tab installs the recommended set (Telemetry, Chat Flow, Workspace Navigation, Localization, Memory Guard) in one click or plugins one by one. Each package's release signature is verified before install, each version runs from its own directory, and a version that fails to start rolls back. Offline, import a single plugin package or the full offline collection. Uninstalling stops the plugin before deleting its files and either keeps its settings (restored on reinstall) or purges them; unfinished cleanup is shown as pending and can be retried. After upgrading the core, installed plugins are switched to versions built for it automatically. Developer directories load only when mounted explicitly.
-- **Fully adapted for the latest Antigravity (`2.35.1+`, including the latest `2.40.0`)**: Seamlessly aligned with the newest client sidebar pinning internals, router transition lifecycle, and native `sidePanelV2` architecture with zero cold-start white-screen issues; includes Windows + WSL2 (NAT / Mirrored) compatibility support.
+- **Antigravity 2.35.1–2.41.1**. The panel supports versioned workbench scripts, sidebar actions and both local and SSH windows.
 - **Desktop Pet (optional plugin)**: A pixel puppy you can chat with anytime; it watches the progress of connected windows and alerts you outside the quiet hours you set. Its memory and notes stay in its own workspace and survive uninstalling the plugin.
 - **Managed `agy-fast` (optional plugin)**: Installing the Managed agy-fast plugin deploys and enables `agy-fast` (batched search, symbol outlines, atomic multi-file edits, concurrent checks, and startup snapshots); toggle it off anytime in Settings while keeping custom `*.local.md` rules. Uninstalling the plugin removes only the managed copy; your own `agy-fast` install is left alone.
-- **One-click in-app updates**: Check for updates, read the release notes, and auto-update from `Settings -> Updates` (falling back to the Releases Atom feed when the GitHub API rate-limits); packages are SHA-256 verified and roll back automatically if startup fails.
+- **In-app updates**. In **Marketplace → System & Backup → Updates**, check for a release and install the verified update. If startup fails, Max rolls back.
 
 ### Recommended plugins
 
@@ -158,7 +158,7 @@ Restart Antigravity once you finish your current task, open the right Side Panel
 
 ### Updates and uninstall
 
-- **In-app updates**: Go to **Antigravity Max -> Settings -> Updates** and click **Check for updates** or **Auto update**. Packages are SHA-256 verified and roll back automatically if startup fails.
+- **In-app updates**: Go to **Antigravity Max → Marketplace → System & Backup → Updates** and click **Check for updates** or **Auto update**. Packages are SHA-256 verified and roll back automatically if startup fails.
 - **Existing installations**: To upgrade from v1.4.4 or earlier to v1.4.7, download the release ZIP, extract it and install over your current copy once. Older updaters cannot validate the bundled document component. Users on v1.4.5 and v1.4.6 can use the in-app update. Keeping the existing installation preserves settings and module choices.
 - **Installing or removing modules**: Open **Antigravity Max -> Modules** and install or uninstall a module. Uninstalling keeps its settings by default; ticking "Also delete" removes the module's local settings and its credentials in the OS keychain, which cannot be undone.
 - **Uninstall**: Even without the downloaded source folder, you can run the uninstaller directly from the installed plugin directory — on Windows PowerShell run `Set-Location $HOME; powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME\.gemini\config\plugins\agy-max\uninstall.ps1"`, or on macOS / Linux / WSL2 run `cd "$HOME" && sh "$HOME/.gemini/config/plugins/agy-max/uninstall.sh"` (or `./uninstall.ps1` / `sh ./uninstall.sh` from a checkout), then fully quit and reopen Antigravity. Append `--keep-settings` to keep your preferences; otherwise plugin data, launcher flags, and saved OS-keychain credentials are removed while native chats, the Antigravity app binary, and standalone plugins remain untouched. See [docs/UNINSTALL.md](docs/UNINSTALL.md) for a copy-paste Agent uninstall prompt and verification checklist.
@@ -188,6 +188,13 @@ Every setting applies live in **Antigravity Max -> Settings** and saves automati
 ---
 
 ## Changelog
+
+### v1.6.2
+
+- The panel loads again on Antigravity 2.41.1. Click the logo in its upper left corner to pause or resume Max.
+- SSH windows recover after refresh. Plugin downloads retry once after a connection reset. Exit Dev returns to the installed release when available.
+
+[Full v1.6.2 release notes](docs/releases/v1.6.2.md#english)
 
 ### v1.6.0
 

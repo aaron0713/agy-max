@@ -38,7 +38,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: '切换浅色或深色主题',
     installNavCta: '安装',
     hero: {
-      badge: '已适配 Antigravity 2.35.1 – 2.40.0',
+      badge: '已适配 Antigravity 2.35.1 – 2.41.1',
       badgeNote: '零侵入本地插件',
       titleLine1: 'Antigravity 2.0 满血原生工作台',
       titleLine2: '装上即全能',
@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.1 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.1.md#中文` },
+        { label: 'v1.6.2 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.2.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.1',
+          version: 'v1.6.2',
           tag: '最新',
+          title: '修复 Antigravity 2.41.1 右侧面板无法打开的问题',
+          highlights: [
+            '适配新版工作台，恢复主题联动、右键菜单翻译和侧栏操作。SSH 窗口刷新后仍保留远端身份。',
+            '点击面板左上角图标即可暂停或恢复增强功能。插件市场增加“退出 Dev”，保留本地源码。',
+            '代理下载意外中断时自动重试一次。改进插件启动失败回滚和大文件会话读取。'
+          ]
+        },
+        {
+          version: 'v1.6.1',
+          tag: '',
           title: '配额刷新、插件下载与对话稳定性修复',
           highlights: [
             '减少空闲时的账号写入与配额请求；统计插件在 v1.6.0 上也能显示实时 5 小时额度，同时保留周额度。',
@@ -547,7 +557,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: 'Toggle light or dark theme',
     installNavCta: 'Install',
     hero: {
-      badge: 'Ready for Antigravity 2.35.1 – 2.40.0',
+      badge: 'Ready for Antigravity 2.35.1 – 2.41.1',
       badgeNote: 'Non-invasive local plugin',
       titleLine1: 'The flagship native workbench',
       titleLine2: 'for Antigravity 2.0',
@@ -786,7 +796,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.1 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.1.md#english` },
+        { label: 'Full v1.6.2 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.2.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -797,8 +807,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.1',
+          version: 'v1.6.2',
           tag: 'Latest',
+          title: 'Restore the Max panel on Antigravity 2.41.1',
+          highlights: [
+            'Restored theme integration, menu translation and sidebar actions. SSH windows retain their remote identity across reloads.',
+            'Click the logo to pause or resume Max. Exit Dev in the marketplace keeps your local source files.',
+            'Interrupted plugin downloads retry once. Improved plugin rollback and handling of large conversation files.'
+          ]
+        },
+        {
+          version: 'v1.6.1',
+          tag: '',
           title: 'Quota refresh, plugin downloads, and conversation fixes',
           highlights: [
             'Cut idle account writes and quota requests. Telemetry also shows live five-hour quota on v1.6.0 without replacing weekly quota.',
