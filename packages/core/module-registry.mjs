@@ -167,7 +167,14 @@ function githubRepoPath(url) {
   }
 }
 
-async function fetchBytes(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = 20000 } = {}) {
+function isRetryableStreamError(err) {
+  const code = String(err?.code || err?.cause?.code || '').toUpperCase();
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET') return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return msg === 'aborted' || msg.includes('socket hang up') || msg === 'terminated';
+}
+
+async function fetchBytesOnce(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = 20000 } = {}) {
   const res = await fetcher(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
   if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
   if (res.url) {
@@ -188,6 +195,23 @@ async function fetchBytes(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeout
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > maxBytes) throw new Error('插件下载包过大');
   return buf;
+}
+
+async function fetchBytes(url, fetcher, opts = {}) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fetchBytesOnce(url, fetcher, opts);
+    } catch (err) {
+      lastError = err;
+      if (attempt === 0 && isRetryableStreamError(err)) {
+        await new Promise(resolve => setTimeout(resolve, 150));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
 }
 
 // Writes what active plugins declare into the Antigravity plugin folder: their rule files and agent hooks.
