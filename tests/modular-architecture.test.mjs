@@ -1085,10 +1085,35 @@ test('plugin downloads retry once on transient mid-stream aborted reset', async 
     }
     return res;
   };
-  const reg = makeRegistry(s, { version: '1.6.1', fetcher: flakyFetcher });
+  const reg = makeRegistry(s, { version: PKG_VERSION, fetcher: flakyFetcher });
   const installed = await reg.installModule('optics');
   assert.equal(installed.delivery, 'online');
   assert.equal(bundleAttempts, 2);
   assert.equal(reg.moduleManifest('optics').version, '3.0.1');
 });
 
+test('plugin downloads stop after one retry and never retry a timeout, cancellation, HTTP or validation error', async t => {
+  const gh = { release: release(signer, [{ id: 'optics', version: '2.0.0', bytes: optics() }]) };
+  const { fetcher: base } = fakeGithub(gh);
+  for (const [label, fail, attempts] of [
+    ['reset', () => { throw Object.assign(new Error('reset'), { code: 'ECONNRESET' }); }, 2],
+    ['timeout', () => { throw new DOMException('aborted', 'TimeoutError'); }, 1],
+    ['cancel', () => { throw new DOMException('aborted', 'AbortError'); }, 1],
+    ['http', () => ({ ok: false, status: 503 }), 1],
+    ['redirect', () => ({ ok: true, url: 'https://untrusted.example/bundle.gz' }), 1],
+    ['size', () => ({ ok: true, headers: { get: () => '999999999' } }), 1],
+    ['digest', () => new Response('invalid'), 1]
+  ]) {
+    const s = makeSandbox();
+    t.after(s.clean);
+    let count = 0;
+    const reg = makeRegistry(s, { fetcher: async (url, opts) => {
+      if (!String(url).includes('.bundle.gz')) return base(url, opts);
+      count++;
+      return fail();
+    } });
+    await assert.rejects(reg.installModule('optics'), /无法获取插件/);
+    assert.equal(count, attempts, label);
+    assert.equal(reg.isActive('optics'), false);
+  }
+});

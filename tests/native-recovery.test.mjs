@@ -939,12 +939,11 @@ test('SSH window fulfills 304 /main.js from matching local loopback ETag without
       method: 'Fetch.requestPaused',
       params: {
         requestId: 'ssh-304-hit',
-        request: { url: 'http://127.0.0.1:39979/main.js', method: 'GET' },
+        request: { url: 'http://127.0.0.1:39979/main.js?v=2247c7df', method: 'GET' },
         responseStatusCode: 304,
         responseHeaders: [{ name: 'Etag', value: 'W/"v241-same"' }]
       }
     })));
-    await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(localHits >= 1, true);
     assert.equal(sshCalls.some(c => c.method === 'Fetch.getResponseBody'), false);
     const fulfilled = sshCalls.find(c => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'ssh-304-hit');
@@ -962,7 +961,6 @@ test('SSH window fulfills 304 /main.js from matching local loopback ETag without
         responseHeaders: [{ name: 'Etag', value: 'W/"v240-different"' }]
       }
     })));
-    await new Promise(resolve => setTimeout(resolve, 100));
     assert.equal(sshCalls.some(c => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'ssh-304-mismatch'), false);
     assert.equal(sshCalls.some(c => c.method === 'Fetch.continueRequest' && c.params.requestId === 'ssh-304-mismatch'), true);
   } finally {
@@ -1057,6 +1055,37 @@ export async function uninstallModule() { globalThis.__agyTestOpticsUninstallSaw
     assert.equal(registry.moduleDir('optics'), goodDir);
     assert.equal(createSettingsStore(root).get().opticsTestKnob, true, 'the loaded plugin brought its own setting');
 
+    const dev = join(root, 'dev-source');
+    fs.mkdirSync(dev);
+    writeFileSync(join(dev, 'module.json'), JSON.stringify({ id: 'optics', version: '3.0.0', coreApi: 4 }));
+    writeFileSync(join(dev, 'service.mjs'), service('dev'));
+    await rpc(10, 'modules.mountDev', { id: 'optics', path: dev });
+    await rpc(11, 'optics.version');
+    assert.equal(replies.get(11).version, 'dev');
+    globalThis.__agyTestOpticsUnloads = 0;
+    await rpc(12, 'modules.unmountDev', { id: 'optics' });
+    assert.equal(replies.get(12).modules.find(m => m.id === 'optics').source, 'store');
+    assert.equal(replies.get(12).activeIds.includes('optics'), true);
+    assert.equal(globalThis.__agyTestOpticsUnloads, 1);
+    assert.equal(existsSync(join(dev, 'service.mjs')), true);
+    await rpc(13, 'optics.version');
+    assert.equal(replies.get(13).version, '2.0.0');
+
+    globalThis.__agyTestOpticsUnloads = 0;
+    // Removing the dev mount must not report a broken store copy as running.
+    const storeEntry = join(goodDir, 'service.mjs');
+    const storeManifest = join(goodDir, 'module.json');
+    const meta = fs.readFileSync(storeManifest, 'utf8');
+    await rpc(14, 'modules.mountDev', { id: 'optics', path: dev });
+    writeFileSync(storeManifest, JSON.stringify({ ...JSON.parse(meta), serverEntry: './missing.mjs' }));
+    await rpc(15, 'modules.unmountDev', { id: 'optics' });
+    assert.equal(replies.get(15).activeIds.includes('optics'), false);
+    assert.match(replies.get(15).modules.find(m => m.id === 'optics').error, /后台入口缺失/);
+    writeFileSync(storeManifest, meta);
+    await rpc(16, 'modules.mountDev', { id: 'optics', path: dev });
+    await rpc(17, 'modules.unmountDev', { id: 'optics' });
+    assert.equal(replies.get(17).activeIds.includes('optics'), true);
+    assert.ok(existsSync(storeEntry));
     globalThis.__agyTestOpticsUnloads = 0;
     await rpc(2, 'modules.uninstall', { id: 'optics' });
     assert.equal(replies.get(2).ok, true);

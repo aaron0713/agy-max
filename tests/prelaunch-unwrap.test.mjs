@@ -55,6 +55,7 @@ test('preattachUnwrap releases every paused target and unwraps /main.js before i
   const at = (sid, method) => sent.findIndex(s => s.sessionId === sid && s.method === method);
   assert.ok(at('S-page', 'Fetch.enable') >= 0 && at('S-page', 'Fetch.enable') < at('S-page', 'Runtime.runIfWaitingForDebugger'), 'interception is on before the page resumes');
   assert.ok(at('S-worker', 'Runtime.runIfWaitingForDebugger') >= 0);
+  assert.equal(sent[at('S-page', 'Fetch.enable')].params.patterns[0].urlPattern, '*/main.js*');
   assert.equal(at('S-worker', 'Fetch.enable'), -1);
   const fulfill = sent.find(s => s.sessionId === 'S-page' && s.method === 'Fetch.fulfillRequest');
   assert.equal(fulfill.params.requestId, 'r1');

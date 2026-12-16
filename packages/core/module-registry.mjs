@@ -168,6 +168,7 @@ function githubRepoPath(url) {
 }
 
 function isRetryableStreamError(err) {
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return false;
   const code = String(err?.code || err?.cause?.code || '').toUpperCase();
   if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET') return true;
   const msg = String(err?.message || '').toLowerCase();
@@ -198,20 +199,13 @@ async function fetchBytesOnce(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, tim
 }
 
 async function fetchBytes(url, fetcher, opts = {}) {
-  let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      return await fetchBytesOnce(url, fetcher, opts);
-    } catch (err) {
-      lastError = err;
-      if (attempt === 0 && isRetryableStreamError(err)) {
-        await new Promise(resolve => setTimeout(resolve, 150));
-        continue;
-      }
-      throw err;
-    }
+  try {
+    return await fetchBytesOnce(url, fetcher, opts);
+  } catch (error) {
+    if (!isRetryableStreamError(error)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 150));
+    return fetchBytesOnce(url, fetcher, opts);
   }
-  throw lastError;
 }
 
 // Writes what active plugins declare into the Antigravity plugin folder: their rule files and agent hooks.

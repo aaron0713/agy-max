@@ -1,4 +1,6 @@
 import test from 'node:test';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { interceptWorkbenchMainScript, isWorkbenchScriptUrl, patchWorkbenchScript } from '../lib/workbench-resource.mjs';
 
@@ -7,6 +9,9 @@ const VERSIONED = 'http://127.0.0.1:50786/main.js?v=2247c7df';
 
 test('isWorkbenchScriptUrl matches the cache-busted /main.js?v= URL served since Antigravity 2.41', () => {
   assert.equal(isWorkbenchScriptUrl(TARGET, TARGET), true);
+  assert.equal(isWorkbenchScriptUrl('', ''), false);
+  assert.equal(isWorkbenchScriptUrl(TARGET + '.map', TARGET), false);
+  assert.equal(isWorkbenchScriptUrl('https://127.0.0.1:50786/main.js', TARGET), false);
   assert.equal(isWorkbenchScriptUrl(VERSIONED, TARGET), true);
   assert.equal(isWorkbenchScriptUrl('http://127.0.0.1:50786/other.js?v=1', TARGET), false);
   assert.equal(isWorkbenchScriptUrl('http://127.0.0.1:1/main.js', TARGET), false);
@@ -58,4 +63,65 @@ test('patchWorkbenchScript still unwraps the 2.39+ IIFE wrapper', () => {
   const patched = patchWorkbenchScript('(function(){"use strict";var a=1;}).call(this);');
   assert.equal(patched.iifeUnwrapped, true);
   assert.match(patched.body, /^"use strict";globalThis\.__agyWorkbenchUnwrapped=!0;var a=1;$/);
+});
+
+test('patchWorkbenchScript patches both pre-2.41 and 2.41+ menu serializer and line-wrapped palette apply', () => {
+  const pre241 = `(function(){'use strict';var l0={background:"#FFFFFF",foreground:"#0A0A0C",primary:"#2F75C3"},d0={background:"#070708",foreground:"#FFFFFF",primary:"#2F71E3"};function s(a,b,c="cmi"){return a.map((d,f)=>{f=d.id||\`\${c}-\${f}\`;d.onClick&&b.set(f,d.onClick);var g={id:f,label:d.label,type:"normal"};return g})}function t(h,k,u,l,b){var p=V_(l,K_[l])?Rad(b,l):b??{};hbd(h,k,u,p);}}).call(this);`;
+  const r1 = patchWorkbenchScript(pre241);
+  assert.equal(r1.iifeUnwrapped, true);
+  assert.equal(r1.darkPresetPatched, true);
+  assert.equal(r1.menuPatched, true);
+  assert.match(r1.body, /label:globalThis\.__agyMenuLabel\?\.\(d\.id,d\.label\)\?\?d\.label,/);
+  assert.doesNotThrow(() => new Function(r1.body));
+
+  const v241 = `(function(){'use strict';var $$c={background:"#FFFFFF",foreground:"#0A0A0C",primary:"#2F75C3"},aad={background:"#070708",foreground:"#FFFFFF",primary:"#2F71E3"};function uxb(a,b,c="cmi"){return a.map((d,f)=>{f=d.id||\`\${c}-\${f}\`;d.onClick&&b.set(f,d.onClick);var g={id:f,label:d.nativeLabel??d.label,type:"normal"};return g})}function t(h,k,u,l,b){var p=V_(l,K_[l])?Rad(b,\nl):b??{};hbd(h,k,u,p);}}).call(this);`;
+  const r2 = patchWorkbenchScript(v241);
+  assert.equal(r2.iifeUnwrapped, true);
+  assert.equal(r2.darkPresetPatched, true);
+  assert.equal(r2.menuPatched, true);
+  assert.match(r2.body, /label:globalThis\.__agyMenuLabel\?\.\(d\.id,d\.nativeLabel\?\?d\.label\)\?\?\(d\.nativeLabel\?\?d\.label\),/);
+  assert.doesNotThrow(() => new Function(r2.body));
+});
+
+test('native-bindings resolves 2.41 CompactTooltip memo component and i18n sidebarItems/projectHeader', () => {
+  const bindingsSrc = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
+  const memoTooltip = { $$typeof: Symbol.for('react.memo'), type: function ({ id }) { return id; }, displayName: 'CompactTooltip' };
+  const ctx = vm.createContext({
+    React: {},
+    createFileRoute: () => opts => opts,
+    ES: () => ({ defaultOpen: 1, matchTriggerWidth: 1, disableMobileSheet: 1 }),
+    FS: () => ({ startDragTracking: 1, 'popover-trigger-element': 1, asChild: 1 }),
+    GS: () => ({ arrowNavigable: 1, matchTriggerWidth: 1, collisionAvoidance: 1 }),
+    HS: () => ({ asChild: 1, isMobile: 1, setIsOpen: 1 }),
+    DS: () => ({ tooltipPlace: 1, secondaryAction: 1, 'main-row-trigger': 1 }),
+    LG: () => ({ paddingClassName: 1, computedAriaLabel: 1, asChild: 1 }),
+    fU: () => ({ onCheckedChange: 1, 'aria-describedby': 1, role:"switch" }),
+    cU: ({label:a}) => ({ a, rightElement: 1, extraContent: 1, descriptionId: 1 }),
+    bU: () => 'agy-card bg-transparent rounded-xl border border-border overflow-hidden divide-y divide-border',
+    dU: () => ({ headerRight: 1, defaultCollapsed: 1, forceExpanded: 1 }),
+    ax: ({name:a}) => ({ a, cls: 'google-symbols', Icon: 1 }),
+    i3: ({trigger:a}) => ({ a, triggerVisible: 1, onCollapseComplete: 1, defaultExpanded: 1 }),
+    JG: memoTooltip,
+    JK: () => ({ ownsHighlight: 1, onHighlightExit: 1, onSearchQueryChange: 1 }),
+    KK: () => ({ asChild: 1, openOnHover: 1, closeDelay: 1, "data-no-drag": 1 }),
+    LK: () => ({ collisionBoundary: 1, pad: 1, alignOffset: 1, keepMounted: 1 }),
+    MK: () => ({ highlighted: 1, selected: 1, action: 1, description: 1, managedHighlight: 1 }),
+    vM: a => a?.sourceTrajectoryStepInfo?.stepIndex,
+    cd: (schema, value) => ({ schema, value }),
+    O: { CascadeConfigSchema: {} },
+    wsd: (checkpointConfig=void 0) => { const x=cd(O.CascadeConfigSchema,checkpointConfig); return { lookupCustomModelInfo: 1, customModelInfoOverride: 1, x }; },
+    mCd: () => ({ getStepRendererConfig: 1, hasBeenCollapsed: 1, leadingSteps: 1 }),
+    ATd: function m(a,{onRenameClick:b,onRestoreClick:c,onCreateGroup:d}) { return [a, b, c, d]; },
+    ndd: a => ({ onlyShowFirstFewConvos: a, id: 'show-more-1', type:"show-more" }),
+    Ije: () => ({ a: 'archive-project-success', b: 'delete-project-success', onArchiveClick: () => {} }),
+    Ac: () => { const o = Object.create(null); o.$typeName=1; return [o.members, 'oneof']; },
+    Jt: a => { a._dirtyElements=1; a._dirtyLeaves=1; a._parsed=!0; return JSON.parse('{}'); },
+    ny: () => JSON.stringify({ version:1, singleParagraph: 1, type:"root" })
+  });
+  vm.runInContext(bindingsSrc, ctx);
+  const { bindings, names } = ctx.__agyResolveNativeBindings([]);
+  assert.equal(names.Sy, 'JG');
+  assert.equal(bindings.Sy, memoTooltip);
+  assert.equal(names.sidebarItems, 'ndd');
+  assert.equal(names.projectHeader, 'Ije');
 });
