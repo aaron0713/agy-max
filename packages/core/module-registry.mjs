@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { discardResponseBody } from '../../lib/proxy.mjs';
 import { compareVersions } from '../../lib/updates.mjs';
 import {
   pluginApiSupported,
@@ -177,12 +178,17 @@ function isRetryableStreamError(err) {
 
 async function fetchBytesOnce(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = 20000 } = {}) {
   const res = await fetcher(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
-  if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
-  if (res.url) {
-    const finalHost = new URL(res.url).hostname.toLowerCase();
-    if (finalHost !== 'github.com' && !finalHost.endsWith('.githubusercontent.com')) throw new Error('插件下载重定向域名不受信任');
+  try {
+    if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
+    if (res.url) {
+      const finalHost = new URL(res.url).hostname.toLowerCase();
+      if (finalHost !== 'github.com' && !finalHost.endsWith('.githubusercontent.com')) throw new Error('插件下载重定向域名不受信任');
+    }
+    if (Number(res.headers?.get?.('content-length') || 0) > maxBytes) throw new Error('插件下载包过大');
+  } catch (error) {
+    await discardResponseBody(res);
+    throw error;
   }
-  if (Number(res.headers?.get?.('content-length') || 0) > maxBytes) throw new Error('插件下载包过大');
   if (res.body && typeof res.body[Symbol.asyncIterator] === 'function') {
     const chunks = [];
     let size = 0;

@@ -1106,13 +1106,16 @@ test('plugin downloads stop after one retry and never retry a timeout, cancellat
   ]) {
     const s = makeSandbox();
     t.after(s.clean);
-    let count = 0;
+    let count = 0, discarded = 0;
     const reg = makeRegistry(s, { fetcher: async (url, opts) => {
       if (!String(url).includes('.bundle.gz')) return base(url, opts);
       count++;
-      return fail();
+      const response = fail();
+      if (!response.body) response.body = { cancel: () => { discarded++; } };
+      return response;
     } });
     await assert.rejects(reg.installModule('optics'), /无法获取插件/);
+    assert.equal(discarded, ['http', 'redirect', 'size'].includes(label) ? 1 : 0, label);
     assert.equal(count, attempts, label);
     assert.equal(reg.isActive('optics'), false);
   }
