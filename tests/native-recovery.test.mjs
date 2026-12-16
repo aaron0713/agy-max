@@ -10,6 +10,7 @@ import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 import {startNativeIntegration,declaredNativeNames,ensureLoopbackNoProxyEnv,isSwarmTarget,nativeSource} from '../lib/native-host.mjs';
+import {interceptWorkbenchMainScript} from '../lib/workbench-resource.mjs';
 import {createSettingsStore, DEFAULT_SETTINGS} from '../lib/settings.mjs';
 import {createModuleRegistry} from '../packages/core/module-registry.mjs';
 import {fakeGithub,makeSigner,pluginBundle,release} from './helpers/plugin-fixtures.mjs';
@@ -663,7 +664,7 @@ export function registerModule(bus) {
   };
 }
 
-function startUnwrapWindow(dir, { failReloads = 0, ssh = false, wrappedReloads = 0 } = {}) {
+function startUnwrapWindow(dir, { failReloads = 0, ssh = false, wrappedReloads = 0, remoteReadyOnEval = 1, initialBootPending = false } = {}) {
   const portFile = join(dir, 'port');
   writeFileSync(portFile, '12345\n');
   const target = {
@@ -671,12 +672,15 @@ function startUnwrapWindow(dir, { failReloads = 0, ssh = false, wrappedReloads =
     url: 'https://127.0.0.1:5000/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/win-239'
   };
   globalThis.fetch = async () => ({ json: async () => [target] });
-  const page = { reloads: [], unwrapped: false, compatErr: 'Antigravity compatibility: HC (missing); IC (missing)', bootPending: false };
+  const page = { reloads: [], unwrapped: false, compatErr: initialBootPending ? '' : 'Antigravity compatibility: HC (missing); IC (missing)', bootPending: initialBootPending };
+  let remoteProbes = 0;
+  const listeners = new Set();
+  const emit = event => { for (const listener of listeners) listener(event); };
   const stop = startNativeIntegration({
     portFile, dataDir: join(dir, 'data'), onStatus() {}, discover: async () => ['kS'], wsl: false,
     moduleRegistryOverride: remoteClassifyFixture(dir, ssh),
     connect: async () => ({
-      onEvent() {},
+      onEvent(listener) { listeners.add(listener); },
       socket: { addEventListener() {}, close() {} },
       async send(method, params) {
         if (method === 'Fetch.enable') return {};
@@ -685,6 +689,8 @@ function startUnwrapWindow(dir, { failReloads = 0, ssh = false, wrappedReloads =
         if (method === 'Page.reload') {
           page.reloads.push(params);
           if (page.reloads.length <= failReloads) throw new Error('Page.reload timed out');
+          // Real Chromium clears execution contexts on every Page.reload.
+          emit({ method: 'Runtime.executionContextsCleared', params: {} });
           if (page.reloads.length <= failReloads + wrappedReloads) {
             // The reload served a bundle the patcher never saw: still wrapped.
             page.compatErr = 'Antigravity compatibility: HC (missing); IC (missing)';
@@ -703,7 +709,8 @@ function startUnwrapWindow(dir, { failReloads = 0, ssh = false, wrappedReloads =
             return { result: { value: { version: '1.4.7', healthy: false, mounted: 0, compatibilityError: page.compatErr, bootPending: page.bootPending, clientVersion: '2.39.0' } } };
           }
           if (expr === 'window.__testRemote') {
-            return { result: { value: ssh } };
+            remoteProbes++;
+            return { result: { value: ssh && remoteProbes >= remoteReadyOnEval } };
           }
           if (expr.includes('navigator.userAgent')) {
             return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.39.0', isHub: true, title: 'Antigravity' } } };
@@ -764,9 +771,204 @@ test('an SSH window revalidates its cached bundle first and bypasses the cache o
     assert.deepEqual(started.page.reloads, [{ ignoreCache: false }, { ignoreCache: true }]);
     await stop.check();
     assert.equal(started.page.reloads.length, 2, 'never more than two reloads for one SSH window');
+    const health = await stop.health();
+    assert.equal(health.windows[0]?.sshHost, 'box', 'SSH window keeps its host classification across unwrap reloads');
   } finally {
     await stop?.();
     globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('poll re-classifies an SSH window if initial attach missed remote classification before reload', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-239-reclassify-ssh-'));
+  const originalFetch = globalThis.fetch;
+  let stop;
+  try {
+    const started = startUnwrapWindow(dir, { ssh: true, wrappedReloads: 1, remoteReadyOnEval: 2, initialBootPending: true });
+    stop = started.stop;
+    await stop.ready;
+    assert.equal(started.page.reloads.length, 0);
+    started.page.bootPending = false;
+    started.page.compatErr = 'Antigravity compatibility: HC (missing); IC (missing)';
+    await stop.check();
+    assert.deepEqual(started.page.reloads, [{ ignoreCache: false }]);
+    const health = await stop.health();
+    assert.equal(health.windows[0]?.sshHost, 'box');
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('interceptWorkbenchMainScript fulfills 304 responses when ETag resolves locally and passes through on mismatch', async () => {
+  const calls = [];
+  const client = {
+    async send(method, params, timeout) {
+      calls.push({ method, params, timeout });
+      return {};
+    }
+  };
+  const target = 'http://127.0.0.1:39979/main.js';
+  const wrapped = '(function(){"use strict";var hidden=42;}).call(this);';
+
+  const ok = await interceptWorkbenchMainScript(client, {
+    requestId: 'r-304-hit',
+    request: { url: target, method: 'GET' },
+    responseStatusCode: 304,
+    responseHeaders: [{ name: 'Etag', value: 'W/"same-etag"' }, { name: 'Cache-Control', value: 'no-cache' }]
+  }, target, {
+    resolveByEtag: async etag => etag === 'W/"same-etag"' ? wrapped : ''
+  });
+  assert.equal(ok, true);
+  assert.equal(calls.some(c => c.method === 'Fetch.getResponseBody'), false, '304 hit should not call Fetch.getResponseBody');
+  const fulfilled = calls.find(c => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'r-304-hit');
+  assert.ok(fulfilled);
+  assert.equal(fulfilled.params.responseCode, 200);
+  assert.equal(fulfilled.params.responseHeaders.some(h => h.name.toLowerCase() === 'content-type' && /javascript/.test(h.value)), true);
+  assert.equal(fulfilled.params.responseHeaders.some(h => h.name.toLowerCase() === 'cache-control' && h.value === 'no-store'), true);
+  assert.match(Buffer.from(fulfilled.params.body, 'base64').toString('utf8'), /__agyWorkbenchUnwrapped=!0/);
+
+  const missed = await interceptWorkbenchMainScript(client, {
+    requestId: 'r-304-miss',
+    request: { url: target, method: 'GET' },
+    responseStatusCode: 304,
+    responseHeaders: [{ name: 'Etag', value: 'W/"other-version"' }]
+  }, target, {
+    resolveByEtag: async etag => etag === 'W/"same-etag"' ? wrapped : ''
+  });
+  assert.equal(missed, false);
+  assert.equal(calls.some(c => c.method === 'Fetch.continueRequest' && c.params.requestId === 'r-304-miss'), true);
+
+  const fallbackReqHeader = await interceptWorkbenchMainScript(client, {
+    requestId: 'r-304-inm',
+    request: { url: target, method: 'GET', headers: { 'If-None-Match': 'W/"same-etag"' } },
+    responseStatusCode: 304,
+    responseHeaders: []
+  }, target, {
+    resolveByEtag: async etag => etag === 'W/"same-etag"' ? wrapped : ''
+  });
+  assert.equal(fallbackReqHeader, true);
+
+  const wildcardIgnored = await interceptWorkbenchMainScript(client, {
+    requestId: 'r-304-wild',
+    request: { url: target, method: 'GET', headers: { 'If-None-Match': '*' } },
+    responseStatusCode: 304,
+    responseHeaders: []
+  }, target, {
+    resolveByEtag: async () => wrapped
+  });
+  assert.equal(wildcardIgnored, false);
+  assert.equal(calls.some(c => c.method === 'Fetch.continueRequest' && c.params.requestId === 'r-304-wild'), true);
+
+  await interceptWorkbenchMainScript({
+    async send(method, params, timeout) {
+      calls.push({ method, params, timeout });
+      return method === 'Fetch.getResponseBody' ? { body: wrapped, base64Encoded: false } : {};
+    }
+  }, {
+    requestId: 'r-200-timeout',
+    request: { url: target, method: 'GET' },
+    responseStatusCode: 200,
+    responseHeaders: []
+  }, target, { bodyTimeoutMs: 120000 });
+  const bodyCall = calls.find(c => c.method === 'Fetch.getResponseBody' && c.params.requestId === 'r-200-timeout');
+  assert.equal(bodyCall?.timeout, 120000);
+});
+
+test('SSH window fulfills 304 /main.js from matching local loopback ETag without downloading over SSH', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-ssh-304-etag-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12345\n');
+  const wrapped = '(function(){"use strict";var kS=1;}).call(this);';
+  let localHits = 0;
+  const localServer = createServer((req, res) => {
+    if (req.url?.startsWith('/main.js')) {
+      localHits++;
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', ETag: 'W/"v241-same"' });
+      res.end(wrapped);
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise(resolve => localServer.listen(0, '127.0.0.1', resolve));
+  const localPort = localServer.address().port;
+  const originalFetch = globalThis.fetch;
+  const listenersByUrl = new Map();
+  const callsByUrl = new Map();
+  let stop;
+  try {
+    const localTarget = { id: 'win-local', type: 'page', title: 'Antigravity', url: `http://127.0.0.1:${localPort}/c/a`, webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/local' };
+    const sshTarget = { id: 'win-ssh', type: 'page', title: 'Antigravity', url: 'http://127.0.0.1:39979/c/b', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/ssh' };
+    globalThis.fetch = async () => ({ json: async () => [localTarget, sshTarget] });
+    stop = startNativeIntegration({
+      portFile, dataDir: join(dir, 'data'), onStatus() {}, discover: async () => ['kS'], wsl: false,
+      moduleRegistryOverride: remoteClassifyFixture(dir, true),
+      connect: async wsUrl => {
+        const isSsh = wsUrl.endsWith('/ssh');
+        const list = [];
+        const calls = [];
+        listenersByUrl.set(wsUrl, list);
+        callsByUrl.set(wsUrl, calls);
+        return {
+          onEvent(fn) { list.push(fn); },
+          socket: { addEventListener() {}, close() {} },
+          async send(method, params, timeout) {
+            calls.push({ method, params, timeout });
+            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'doc' };
+            if (method === 'Runtime.evaluate') {
+              const expr = String(params?.expression || '');
+              if (expr === 'window.__testRemote') return { result: { value: isSsh } };
+              if (expr.includes('navigator.userAgent')) return { result: { value: { ua: 'Antigravity/2.41.1', isHub: true, title: 'Antigravity' } } };
+              if (expr.includes('__agyWorkbenchUnwrapped')) return { result: { value: '' } };
+              return { result: { value: true } };
+            }
+            return {};
+          }
+        };
+      }
+    });
+    await stop.ready;
+    const sshListeners = listenersByUrl.get(sshTarget.webSocketDebuggerUrl) || [];
+    const sshCalls = callsByUrl.get(sshTarget.webSocketDebuggerUrl) || [];
+
+    // 1. Matching ETag on SSH 304 -> fulfilled locally as unwrapped 200 without Fetch.getResponseBody.
+    await Promise.all(sshListeners.map(fn => fn({
+      method: 'Fetch.requestPaused',
+      params: {
+        requestId: 'ssh-304-hit',
+        request: { url: 'http://127.0.0.1:39979/main.js', method: 'GET' },
+        responseStatusCode: 304,
+        responseHeaders: [{ name: 'Etag', value: 'W/"v241-same"' }]
+      }
+    })));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(localHits >= 1, true);
+    assert.equal(sshCalls.some(c => c.method === 'Fetch.getResponseBody'), false);
+    const fulfilled = sshCalls.find(c => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'ssh-304-hit');
+    assert.ok(fulfilled, 'SSH 304 with matching local ETag should be fulfilled as 200');
+    assert.equal(fulfilled.params.responseCode, 200);
+    assert.match(Buffer.from(fulfilled.params.body, 'base64').toString('utf8'), /__agyWorkbenchUnwrapped=!0/);
+
+    // 2. Different ETag (remote runs a different Antigravity version) -> must NOT serve local script.
+    await Promise.all(sshListeners.map(fn => fn({
+      method: 'Fetch.requestPaused',
+      params: {
+        requestId: 'ssh-304-mismatch',
+        request: { url: 'http://127.0.0.1:39979/main.js', method: 'GET' },
+        responseStatusCode: 304,
+        responseHeaders: [{ name: 'Etag', value: 'W/"v240-different"' }]
+      }
+    })));
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.equal(sshCalls.some(c => c.method === 'Fetch.fulfillRequest' && c.params.requestId === 'ssh-304-mismatch'), false);
+    assert.equal(sshCalls.some(c => c.method === 'Fetch.continueRequest' && c.params.requestId === 'ssh-304-mismatch'), true);
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    await new Promise(resolve => localServer.close(resolve));
     rmSync(dir, { recursive: true, force: true });
   }
 });
