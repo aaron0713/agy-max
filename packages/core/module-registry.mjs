@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { compareVersions } from '../../lib/updates.mjs';
 import {
   pluginApiSupported,
+  RETIRED_LEGACY_IDS,
   detectLegacyUsedOptionalModules,
   isValidModuleId,
   moduleMeta,
@@ -303,8 +304,12 @@ export function createModuleRegistry({
     } };
   }
 
-  function readManifest() {
-    return readManifestFile().manifest || null;
+  function writableManifest() {
+    const read = readManifestFile();
+    if (read.error) throw read.error;
+    const manifest = read.manifest || ensureInitialized();
+    if (manifest.readError) throw new Error(manifest.readError);
+    return manifest;
   }
 
   function saveManifest(next) {
@@ -328,7 +333,7 @@ export function createModuleRegistry({
   }
 
   function updateManifest(change) {
-    const latest = readManifest() || ensureInitialized();
+    const latest = writableManifest();
     const next = { ...latest, devMounts: { ...(latest.devMounts || {}) }, pendingRemoval: [...(latest.pendingRemoval || [])] };
     change(next);
     saveManifest(next);
@@ -395,6 +400,11 @@ export function createModuleRegistry({
     if (!manifest.pendingRemoval?.length) return false;
     const left = [];
     for (const name of manifest.pendingRemoval) {
+      const [id, child] = name.split('/');
+      if (manifest.installed.includes(id)) {
+        const pointer = currentPointer(id);
+        if (!child || !pointer || [pointer.dir, pointer.previous].some(dir => dir && (child === dir || child === dir + '.bundle.gz'))) continue;
+      }
       try { rmSync(assertSafeChild(modulesRoot, join(modulesRoot, name)), { recursive: true, force: true }); }
       catch { left.push(name); }
     }
@@ -441,6 +451,14 @@ export function createModuleRegistry({
       const firstRun = !manifest;
       if (firstRun) manifest = initialManifest();
       let dirty = firstRun;
+      for (const id of RETIRED_LEGACY_IDS) {
+        if (!manifest.installed.includes(id) && !manifest.pendingLegacy.includes(id)) continue;
+        const dir = storedDir(id);
+        if (dir && pluginApiSupported(readJsonSafe(join(dir, 'module.json'))?.coreApi)) continue;
+        manifest.installed = manifest.installed.filter(other => other !== id);
+        manifest.pendingLegacy = manifest.pendingLegacy.filter(other => other !== id);
+        dirty = true;
+      }
       if (migrateAgyFast(manifest)) dirty = true;
       if (retryPendingRemoval(manifest)) dirty = true;
       if (pruneOrphans(manifest)) dirty = true;
@@ -619,7 +637,7 @@ export function createModuleRegistry({
     // A catalog may list several builds of one plugin for different core APIs; take the newest this core can run.
     let best = null;
     for (const entry of catalog?.plugins || []) {
-      if (entry?.id !== id || !pluginApiSupported(entry.coreApi) || !ASSET_RE.test(entry.asset || '') || !/^[a-f0-9]{64}$/.test(entry.sha256 || '') || compareVersions(entry.version, entry.version) !== 0) continue;
+      if (entry?.id !== id || pluginCompatibilityError(entry, version) || !ASSET_RE.test(entry.asset || '') || !/^[a-f0-9]{64}$/.test(entry.sha256 || '') || compareVersions(entry.version, entry.version) !== 0) continue;
       if (!best || compareVersions(entry.version, best.version) > 0) best = entry;
     }
     return best;
@@ -631,7 +649,7 @@ export function createModuleRegistry({
       const st = statSync(path, { throwIfNoEntry: false });
       const sigSt = statSync(`${path}.sig`, { throwIfNoEntry: false });
       if (!st || !sigSt) return null;
-      const key = `${st.mtimeMs}:${st.size}:${sigSt.mtimeMs}`;
+      const key = `${st.mtimeMs}:${st.ino}:${st.size}:${sigSt.mtimeMs}:${sigSt.ino}`;
       if (catalogMemo.get(path)?.key === key) return catalogMemo.get(path).catalog;
       const catalog = parseSignedCatalog(readFileSync(path), readFileSync(`${path}.sig`, 'utf8'), trustedKeys);
       catalogMemo.set(path, { key, catalog });
@@ -687,22 +705,30 @@ export function createModuleRegistry({
     try { return await fn(); } finally { sharedCatalog = null; }
   }
 
-  async function obtainBundle(id) {
+  async function obtainBundle(id, offlineOnly = false) {
     const errors = [];
-    if (repoPath && typeof fetcher === 'function') {
+    let online = null;
+    if (!offlineOnly && repoPath && typeof fetcher === 'function') {
       try {
-        const catalog = await (sharedCatalog ? sharedCatalog() : fetchCatalog());
-        const entry = catalogEntry(catalog, id);
-        if (!entry) throw new Error(`插件发布源里没有适配当前核心的 ${id}`);
-        const bytes = await fetchBytes(`https://github.com/${repoPath}/releases/download/${encodeURIComponent(catalog.tag)}/${entry.asset}`, fetcher, { timeoutMs: BUNDLE_DOWNLOAD_TIMEOUT_MS });
+        online = await (sharedCatalog ? sharedCatalog() : fetchCatalog());
+      } catch (error) {
+        errors.push(String(error?.message || error));
+      }
+    }
+    // Pick one version and digest, as the marketplace does. A failed download
+    // may change the source but must never change the selected package.
+    const offline = readVerifiedCatalog(join(offlineRoot, 'catalog.json'));
+    const entry = catalogEntry(offlineOnly ? offline : cachedCatalog(), id);
+    if (!entry && online) throw new Error(`插件发布源里没有适配当前核心的 ${id}`);
+    if (entry && catalogEntry(online, id)?.sha256 === entry.sha256) {
+      try {
+        const bytes = await fetchBytes(`https://github.com/${repoPath}/releases/download/${encodeURIComponent(online.tag)}/${entry.asset}`, fetcher, { timeoutMs: BUNDLE_DOWNLOAD_TIMEOUT_MS });
         return { bytes, bundle: verifyBundleBytes(id, bytes, entry), source: 'online' };
       } catch (error) {
         errors.push(String(error?.message || error));
       }
     }
-    const offline = readVerifiedCatalog(join(offlineRoot, 'catalog.json'));
-    const entry = offline ? catalogEntry(offline, id) : null;
-    if (entry) {
+    if (entry && catalogEntry(offline, id)?.sha256 === entry.sha256) {
       try {
         const bytes = readFileSync(join(offlineRoot, entry.asset));
         return { bytes, bundle: verifyBundleBytes(id, bytes, entry), source: 'offline' };
@@ -725,10 +751,21 @@ export function createModuleRegistry({
     }
   }
 
+  function installedFilesMatch(dir, bundle) {
+    try {
+      return bundle.files.every(file => sha256Hex(readFileSync(join(dir, file.path))) === file.sha256);
+    } catch { return false; }
+  }
+
   function commitBundle(id, bytes, bundle, source) {
     const root = idRoot(id);
     const digest = sha256Hex(bytes);
-    const dirName = `${bundle.version}-${digest.slice(0, 12)}`;
+    let dirName = `${bundle.version}-${digest.slice(0, 12)}`;
+    if (existsSync(join(root, dirName)) && !installedFilesMatch(join(root, dirName), bundle)) {
+      // A running service may still be using this directory. Publish the
+      // repaired copy at a fresh path and retire the damaged one after load.
+      dirName += '-' + randomUUID().slice(0, 8);
+    }
     const target = assertSafeChild(root, join(root, dirName));
     // A flat copy from an older core: set it aside so the versioned layout starts clean.
     if (existsSync(join(root, 'module.json')) && !existsSync(join(root, 'current.json'))) {
@@ -737,11 +774,11 @@ export function createModuleRegistry({
       updateManifest(next => { removeOrRecord(trash, next); });
     }
     mkdirSync(root, { recursive: true });
-    if (readJsonSafe(join(target, 'module.json'))?.id !== id) {
+    if (!existsSync(target)) {
       const stage = assertSafeChild(root, join(root, `.stage-${randomUUID().slice(0, 8)}`));
       try {
         writeModuleBundle(bundle, stage);
-        if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+        if (!installedFilesMatch(stage, bundle)) throw new Error('插件落盘校验失败');
         renameWithRetry(stage, target);
       } finally {
         if (existsSync(stage)) rmSync(stage, { recursive: true, force: true });
@@ -794,11 +831,17 @@ export function createModuleRegistry({
   }
 
   async function installVerified(id, bytes, bundle, source) {
+    const current = resolveModuleState(id, writableManifest());
+    if (current.source === 'dev-local') throw new Error('请先退出开发模式再安装');
+    if (current.active && compareVersions(bundle.version, current.installedVersion) < 0) {
+      throw new Error(`插件 ${id} 已安装 ${current.installedVersion}，拒绝降级到 ${bundle.version}`);
+    }
     commitBundle(id, bytes, bundle, source);
     rmSync(retainedBundlePath(id), { force: true });
     restoreSettingsSnapshot(id, bundleManifest(bundle));
     const next = updateManifest(m => {
       m.installed = [...new Set([...m.installed, id])];
+      m.pendingRemoval = m.pendingRemoval.filter(name => name !== id);
       m.explicitlyUninstalled = m.explicitlyUninstalled.filter(x => x !== id);
       m.pendingLegacy = (m.pendingLegacy || []).filter(x => x !== id);
     });
@@ -806,11 +849,11 @@ export function createModuleRegistry({
     return { id, version: bundle.version, source, manifest: next };
   }
 
-  async function doInstall(id) {
+  async function doInstall(id, offlineOnly = false) {
     if (!isValidModuleId(id)) throw new Error(`无效的插件标识: ${id}`);
     const manifest = ensureInitialized();
     if (resolveModuleState(id, manifest).source === 'dev-local') return { ok: true, id, delivery: 'dev-local' };
-    const { bytes, bundle, source } = await obtainBundle(id);
+    const { bytes, bundle, source } = await obtainBundle(id, offlineOnly);
     const done = await installVerified(id, bytes, bundle, source);
     return { ok: true, id, delivery: source, version: done.version };
   }
@@ -859,7 +902,7 @@ export function createModuleRegistry({
     for (const id of wanted) {
       if (!stored.includes(id)) continue;
       try {
-        await doInstall(id);
+        await doInstall(id, true);
         installed.push(id);
       } catch (error) {
         failed.push({ id, error: String(error?.message || error) });
@@ -921,6 +964,7 @@ export function createModuleRegistry({
       throw new Error(`该模块当前以本地开发目录挂载 (${current.dir})，请先退出开发模式再卸载`);
     }
     const moduleJson = current.dir ? readJsonSafe(join(current.dir, 'module.json'), {}) || {} : {};
+    if (purgeData && moduleJson.id !== id) throw new Error(`无法确认插件 ${id} 的清理入口，请先修复插件`);
     const meta = moduleMeta(id, moduleJson);
     const modDataDir = assertSafeChild(moduleDataRoot, join(moduleDataRoot, id));
 
@@ -946,12 +990,41 @@ export function createModuleRegistry({
     let keepFiles = [];
     if (typeof stopModule === 'function') {
       try {
-        const res = await stopModule(id, { uninstall: true, purgeData: Boolean(purgeData) });
-        cleanupFailures = Array.isArray(res?.failures) ? res.failures : [];
+        const res = await stopModule(id, { uninstall: true, purgeData: Boolean(purgeData), ...(purgeData ? { dir: current.dir } : {}) });
+        cleanupFailures = [res?.failures, res?.cleanupFailures].filter(Array.isArray).flat();
+        if (res?.ok === false && !cleanupFailures.length) cleanupFailures.push({ error: res.error || '插件清理失败' });
         credentialFailures = Array.isArray(res?.credentialFailures) ? res.credentialFailures : [];
         keepFiles = Array.isArray(res?.keepDataFiles) ? res.keepDataFiles.filter(name => typeof name === 'string') : [];
       } catch (error) {
         cleanupFailures = [{ error: String(error?.message || error) }];
+      }
+    }
+    if (purgeData) {
+      if (credentialFailures.length && (!keepFiles.length || credentialFailures.some(failure => failure?.kind === 'credential-index'))) {
+        cleanupFailures.push(...credentialFailures);
+      }
+      if (!cleanupFailures.length) {
+        try {
+          const shared = sharedDataFiles(id, manifest);
+          if (meta.settingsKeys.length) settingsStore?.remove?.(meta.settingsKeys);
+          for (const name of meta.dataFiles) {
+            if (keepFiles.includes(name) || shared.has(name)) continue;
+            rmSync(assertSafeChild(resolvedDataDir, join(resolvedDataDir, name)), { recursive: true, force: true });
+          }
+          rmSync(modDataDir, { recursive: true, force: true });
+        } catch (error) {
+          cleanupFailures.push({ error: String(error?.message || error) });
+        }
+      }
+      if (cleanupFailures.length) {
+        updateManifest(next => {
+          for (const key of ['installed', 'pendingLegacy', 'explicitlyUninstalled']) {
+            next[key] = next[key].filter(other => other !== id);
+            if (manifest[key].includes(id)) next[key].splice(manifest[key].indexOf(id), 0, id);
+          }
+        });
+        const reason = cleanupFailures.map(failure => failure?.error || failure).join('；');
+        return { ok: false, id, purged: false, cleanupFailures, error: `插件 ${id} 清理未完成，已保留插件供重试：${reason}` };
       }
     }
     // A launch contribution only has meaning while its plugin is installed.
@@ -959,23 +1032,12 @@ export function createModuleRegistry({
     // A plain uninstall keeps the plugin's data and secrets. Its signed package stays beside them so a later
     // full Max uninstall can still run the plugin's own purge step; a purge needs it no longer.
     const retained = retainedBundlePath(id);
-    if (purgeData) rmSync(retained, { force: true });
+    if (purgeData && !credentialFailures.length) rmSync(retained, { force: true });
     else {
       const kept = bundleBytes(id);
       if (kept) try { writeAtomicBytes(retained, kept); } catch {}
     }
     const next = updateManifest(m => { removeOrRecord(id, m); });
-    const shared = purgeData ? sharedDataFiles(id, manifest) : new Set();
-
-    if (purgeData) {
-      rmSync(modDataDir, { recursive: true, force: true });
-      if (meta.settingsKeys.length) settingsStore?.remove?.(meta.settingsKeys);
-      for (const name of meta.dataFiles) {
-        if (typeof name !== 'string' || keepFiles.includes(name) || shared.has(name)) continue;
-        try { rmSync(assertSafeChild(resolvedDataDir, join(resolvedDataDir, name)), { recursive: true, force: true }); }
-        catch (error) { cleanupFailures.push({ error: `${name}: ${error?.message || error}` }); }
-      }
-    }
 
     if (typeof onModulesChanged === 'function') await onModulesChanged({ action: 'uninstall', id, purgeData: Boolean(purgeData), activeIds: activeIds() });
     return {
@@ -1015,7 +1077,11 @@ export function createModuleRegistry({
   // Every mutation runs one at a time so two windows cannot interleave installs and overwrite each other's manifest.
   let queue = Promise.resolve();
   const serial = fn => {
-    const batched = () => withSharedCatalog(fn);
+    const batched = () => {
+      const current = ensureInitialized();
+      if (current.readError) throw new Error('无法读取插件清单，未修改选择：' + current.readError);
+      return withSharedCatalog(fn);
+    };
     const run = queue.then(batched, batched);
     queue = run.catch(() => {});
     return run;
@@ -1077,7 +1143,11 @@ export function createModuleRegistry({
     installMany: ids => serial(async () => ({ ok: true, results: await doInstallMany(ids), modules: listModules() })),
     installRecommended: () => serial(async () => ({ ok: true, results: await doInstallMany(listModules().filter(m => m.recommended && !m.active).map(m => m.id)), modules: listModules() })),
     // Same set the plugin center counts as updatable: a plugin built for an older core needs a rebuild even before any catalog is cached.
-    updateAll: () => serial(async () => ({ ok: true, results: await doInstallMany(listModules().filter(m => m.updateAvailable || m.needsRepair).map(m => m.id)), modules: listModules() })),
+    updateAll: (failedIds = []) => serial(async () => {
+      const ids = listModules().filter(mod => mod.updateAvailable || mod.needsRepair ||
+        (mod.source === 'store' && failedIds.includes(mod.id))).map(mod => mod.id);
+      return { ok: true, results: await doInstallMany(ids), modules: listModules() };
+    }),
     repairSelected: () => serial(doRepair),
     importOffline: (bytes, opts) => serial(async () => ({ ...await doImportOffline(bytes, opts), modules: listModules() })),
     uninstallModule: (id, opts) => serial(async () => ({ ...await doUninstall(id, opts), modules: listModules() }))

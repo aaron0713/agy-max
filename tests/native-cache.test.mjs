@@ -5,6 +5,29 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
 import {createNativeDeclarationCache,declaredNativeNames,readLocalBundle} from '../lib/native-cache.mjs';
+import { interceptWorkbenchMainScript } from '../lib/workbench-resource.mjs';
+
+test('a remote 200 without an ETag uses its new body even when the request identified an older cached script', async () => {
+  const target = 'http://127.0.0.1:39979/main.js';
+  let fulfilled = '';
+  const client = {
+    async send(method, params) {
+      if (method === 'Fetch.getResponseBody') return { body: '(function(){var version="new";}).call(this);' };
+      if (method === 'Fetch.fulfillRequest') fulfilled = Buffer.from(params.body, 'base64').toString();
+      return {};
+    }
+  };
+  await interceptWorkbenchMainScript(client, {
+    requestId: 'changed-script',
+    request: { url: target, method: 'GET', headers: { 'If-None-Match': '"old"' } },
+    responseStatusCode: 200,
+    responseHeaders: []
+  }, target, {
+    preferEtag: true,
+    resolveByEtag: async tag => tag === '"old"' ? '(function(){var version="old";}).call(this);' : ''
+  });
+  assert.match(fulfilled, /version="new"/);
+});
 
 test('component cache reuses validated names across reconnects and processes, but refreshes changed builds',async()=>{
   const directory=mkdtempSync(join(tmpdir(),'agy-component-cache-'));let parses=0;

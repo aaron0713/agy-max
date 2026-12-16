@@ -1021,3 +1021,156 @@ export function registerModule(scope, ctx) {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('a shutdown during connect or discovery cannot inject a new renderer or leave a script behind', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-stop-attach-'));
+  const portFile = join(root, 'port');
+  writeFileSync(portFile, '12345\n');
+  const target = { id: 'hub', type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:5007/c/test', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/hub' };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ json: async () => [target] });
+  t.after(() => { globalThis.fetch = originalFetch; rmSync(root, { recursive: true, force: true }); });
+  for (const stage of ['connect', 'discover', 'add']) {
+    const gate = Promise.withResolvers(), reached = Promise.withResolvers();
+    const delay = async phase => { if (phase === stage) { reached.resolve(); await gate.promise; } };
+    const events = [];
+    const stop = startNativeIntegration({
+      portFile, dataDir: root, onStatus() {}, parseSessionData: () => ({}),
+      discover: async () => { await delay('discover'); return []; },
+      connect: async () => {
+        await delay('connect');
+        return {
+          onEvent() {}, socket: { addEventListener() {}, close() { events.push('close'); } },
+          async send(method, params) {
+            if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame' } } };
+            if (method === 'Page.addScriptToEvaluateOnNewDocument') {
+              events.push('add'); await delay('add'); return { identifier: 'script' };
+            }
+            if (method === 'Page.removeScriptToEvaluateOnNewDocument') events.push('remove');
+            if (method === 'Runtime.evaluate' && params.expression.includes('__agyInitialModulesCatalog=')) events.push('injected');
+            return { result: { value: true } };
+          }
+        };
+      }
+    });
+    await reached.promise;
+    await stop();
+    gate.resolve();
+    await stop.ready;
+    assert.deepEqual(events, stage === 'add' ? ['add', 'remove', 'close'] : ['close']);
+  }
+});
+
+test('purge still runs the service cleanup of a plugin whose UI could not load', async context => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-failed-ui-purge-'));
+  const signer = makeSigner();
+  const portFile = join(root, 'port');
+  const index = join(root, 'index.json');
+  writeFileSync(index, 'original');
+  writeFileSync(portFile, '12345\n');
+  const bundle = pluginBundle(signer, 'demo', '1.0.0', {
+    'ui.js': 'if (',
+    'service.mjs': `let busy = true;
+      export function uninstallModule() {
+        if (!busy) return {};
+        busy = false;
+        return { cleanupFailures: [{ error: 'index busy' }] };
+      }`
+  }, { manifest: { clientScripts: ['ui.js'], serverEntry: './service.mjs', dataFiles: ['index.json'] } });
+  const registry = createModuleRegistry({
+    home: root, dataDir: root, trustedKeys: signer.keys,
+    stopModule: (id, options) => stop.stopModule(id, options)
+  });
+  await registry.importOffline(bundle);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({ json: async () => [] });
+  const stop = startNativeIntegration({ portFile, dataDir: root, moduleRegistryOverride: registry, onStatus() {}, parseSessionData: () => ({}) });
+  context.after(async () => {
+    await stop();
+    globalThis.fetch = originalFetch;
+    rmSync(root, { recursive: true, force: true });
+  });
+  await stop.ready;
+  const failed = await registry.uninstallModule('demo', { purgeData: true });
+  assert.equal(failed.ok, false);
+  assert.match(failed.error, /index busy/);
+  assert.equal(fs.readFileSync(index, 'utf8'), 'original');
+  assert.equal((await registry.uninstallModule('demo', { purgeData: true })).ok, true);
+  assert.equal(existsSync(index), false);
+});
+
+test('the marketplace reports effective versions and retries only failed cleanups across two windows', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-load-result-'));
+  const portFile = join(root, 'port');
+  writeFileSync(portFile, '12345\n');
+  const signer = makeSigner();
+  const make = (version, action, script = 'void 0;') => {
+    const bytes = pluginBundle(signer, 'demo', version, {
+      'ui.js': script,
+      'service.mjs': `export function registerModule(bus) {
+        ${action}
+        bus.registerRpc('demo','demo.version',()=>({ version: '${version}' }));
+      }`
+    }, { manifest: { clientScripts: ['ui.js'], serverEntry: './service.mjs' } });
+    return release(signer, [{id:'demo', version, bytes}]);
+  };
+  const gh = { release: make('1.0.0', `
+    if (!globalThis.__demoStarted) { globalThis.__demoStarted=true; throw Error('not ready'); }
+    bus.onUnload('demo',()=>{ if (!globalThis.__demoBusy) { globalThis.__demoBusy=true; throw Error('busy'); } });`) };
+  const { fetcher } = fakeGithub(gh);
+  const registry = createModuleRegistry({ home: root, dataDir: root, pluginsUrl:'https://github.com/test/demo', fetcher, trustedKeys: signer.keys });
+  const origin = 'https://127.0.0.1:5007';
+  const targets = ['a','b'].map(id => ({ id, type:'page', title:'Antigravity', url:origin+'/c/'+id, webSocketDebuggerUrl:'ws://127.0.0.1:12345/devtools/page/'+id }));
+  const originalFetch = globalThis.fetch, clients = [], replies = new Map();
+  globalThis.fetch = async () => ({ json: async () => targets });
+  const stop = startNativeIntegration({
+    portFile, dataDir:root, moduleRegistryOverride:registry, onStatus(){}, parseSessionData:()=>({}), discover:async()=>[],
+    connect:async()=>({
+      onEvent(fn){ clients.push(fn); }, socket:{ addEventListener(){},close(){} },
+      async send(method,params) {
+        if(method==='Page.getFrameTree') return {frameTree:{frame:{id:'frame'}}};
+        if(method==='Page.addScriptToEvaluateOnNewDocument') return {identifier:'script'};
+        if(method==='Runtime.callFunctionOn') {
+          const [seq,payload]=params.arguments.map(arg=>arg.value);
+          replies.set(seq,JSON.parse(payload));
+        }
+        if(method==='Runtime.evaluate'&&params.expression==='globalThis')return {result:{objectId:'window'}};
+        return {result:{value:true}};
+      }
+    })
+  });
+  t.after(async()=>{
+    await stop(); globalThis.fetch=originalFetch; delete globalThis.__demoStarted; delete globalThis.__demoBusy;
+    rmSync(root,{recursive:true,force:true});
+  });
+  await stop.ready;
+  assert.equal(clients.length,2);
+  for(const fn of clients) await fn({method:'Runtime.executionContextCreated',params:{context:{id:7,origin,auxData:{isDefault:true,frameId:'frame'}}}});
+  let seq=0;
+  const rpc=async(method,win=0)=>{
+    const id=++seq;
+    await clients[win]({method:'Runtime.bindingCalled',params:{name:'__agyPowertoolsHost',executionContextId:7,payload:JSON.stringify({id,method,payload:{id:'demo'}})}});
+    return replies.get(id);
+  };
+  assert.equal((await rpc('modules.install')).ok,false);
+  const failed=(await rpc('modules.list')).modules[0];
+  assert.equal(failed.active,false); assert.equal(failed.needsRepair,true);
+  const batch = await rpc('modules.updateAll', 1);
+  assert.deepEqual(batch.results.map(result => [result.id, result.ok]), [['demo', true]]);
+  assert.equal(batch.modules[0].needsRepair, false);
+  assert.equal((await rpc('demo.version')).version, '1.0.0');
+  assert.deepEqual((await rpc('modules.updateAll')).results, []);
+  assert.equal((await rpc('modules.install')).ok,true);
+  gh.release=make('2.0.0','');
+  assert.ok((await rpc('modules.update')).ok);
+  assert.ok((await rpc('modules.list')).modules[0].cleanupPending);
+  await rpc('modules.retryCleanup');
+  assert.equal((await rpc('modules.list')).modules[0].cleanupPending,false);
+  for(const i of [0,1]) assert.equal((await rpc('demo.version',i)).version,'2.0.0');
+  for(const broken of [make('3.0.0',"throw Error('boot failed');"),make('4.0.0','','if (')]){
+    gh.release=broken;
+    const result=await rpc('modules.update');
+    assert.equal(result.ok,false); assert.equal(result.version,'2.0.0');
+    assert.equal((await rpc('demo.version',1)).version,'2.0.0');
+  }
+});

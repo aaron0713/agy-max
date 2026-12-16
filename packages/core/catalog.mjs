@@ -71,6 +71,8 @@ export function coreRangeSatisfied(range, coreVersion) {
 }
 
 // ---------- legacy migration only ----------
+// Removed after API 2. Keep a future compatible plugin with this id selectable.
+export const RETIRED_LEGACY_IDS = Object.freeze(['proxy']);
 // v1.4.x shipped every feature inside the core and stored settings as one full object. On the first start of a
 // modular core these tables map that old data to the plugins that now own it. Nothing else may name a plugin.
 

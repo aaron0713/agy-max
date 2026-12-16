@@ -24,7 +24,7 @@ export const SITE_CONTENT = {
     lang: 'zh-CN',
     title: 'Antigravity Max — Antigravity 2.0 满血原生全能工作台',
     description:
-      'Antigravity 2.0 满血原生全能工作台增强插件：1 个核心 + 9 个模块，默认内置 agy-fast 加速引擎、原生辅助侧栏文件结构与原地编辑、1:1 Codex PowerSlider、双环额度水波浮窗与本地 53 周用量看板；顶栏 SSH 标签和内存优化默认安装，高定与自定义壁纸主题按需安装。',
+      'Antigravity Max 为桌面工作台提供手机连接和插件市场，可按需安装工作区文件树、对话增强、用量看板、主题和 SSH 标签页。',
     brand: 'Antigravity Max',
     altLangLabel: 'EN',
     altLangHref: '../',
@@ -42,7 +42,7 @@ export const SITE_CONTENT = {
       badgeNote: '零侵入本地插件',
       titleLine1: 'Antigravity 2.0 满血原生工作台',
       titleLine2: '装上即全能',
-      lead: "v1.6.0 升级至 Plugin API 4（核心彻底插件无关，全部 11 款插件自动换装 v3.0.0），新增内置顶栏「手机连接」页签，并将「设置」升级为在线「插件市场」。",
+      lead: '顶栏内置手机连接。首次安装只启用核心，打开插件市场即可选装工作区文件树、用量看板和对话增强等功能。',
       primaryCta: '复制一句话，让 Agent 自动装好',
       primaryCtaCopied: '已复制安装指令，直接发给 Agent',
       secondaryLink: '查看命令行与 ZIP 安装',
@@ -124,7 +124,7 @@ export const SITE_CONTENT = {
         { id: "add-server", tab: "新增 SSH 服务器", title: "新增 SSH 服务器", caption: "填写地址、端口和用户，选择登录方式。需要经过跳板机时可在同一张表单里指定。" },
         { id: "remote-tree", tab: "浏览远端文件", title: "浏览远端文件", caption: "在 SSH 窗口的文件结构中展开项目目录。已展开的目录在面板可见时自动刷新。" },
         { id: "remote-preview", tab: "预览远端源码", title: "预览远端源码", caption: "点文件即可预览，工具栏支持编辑、附加到对话和下载。" },
-        { id: "module-settings", tab: "模块设置", title: "模块设置", caption: "六个模块默认启用。点模块卡片查看设置，主题和独立代理可以另外安装。" },
+        { id: "module-settings", tab: "模块设置", title: "模块设置", caption: "在插件市场选装所需功能，点击已安装的插件即可查看设置。" },
         { id: "theme-gallery", tab: "主题图库", title: "主题图库", caption: "可选原生外观、四款深浅主题或自定义壁纸。超宽屏默认显示整张照片。" },
         {"id": "reply-suggestions", "tab": "对话后续建议", "title": "对话后续建议", "caption": "点一下建议会把文字放进草稿。其余建议继续显示，可以编辑后再发送。"}
       ]
@@ -135,8 +135,8 @@ export const SITE_CONTENT = {
       cards: [
         {
           id: 'fast',
-          title: '默认内置 agy-fast 极速引擎',
-          desc: '装好即自动部署并发批量搜索、大纲提取、多文件原子修改与启动快照，大幅压缩工具往返轮次；不需要时可在设置页一键关闭，保留自定义规则。'
+          title: '可选的 agy-fast 托管版',
+          desc: '安装该插件后可使用并发批量搜索、大纲提取、多文件原子修改与启动快照，大幅压缩工具往返轮次；不需要时可在设置页一键关闭，保留自定义规则。'
         },
         {
           id: 'filetree',
@@ -166,7 +166,7 @@ export const SITE_CONTENT = {
       ],
       visuals: {
         fastBefore: '常规串行工具调用',
-        fastAfter: '内置 agy-fast 并发批处理',
+        fastAfter: 'agy-fast 并发批处理',
         fastSwitch: '设置页可随时一键开关',
         fileTreeSave: 'mtime 冲突保护',
         codexSearch: '找到 18 条匹配轮次  |  12ms',
@@ -183,12 +183,12 @@ export const SITE_CONTENT = {
     },
     modules: {
       heading: '按需模块：装你要的功能',
-      subheading: '1 个轻量核心 + 9 个可热插拔模块。默认安装 6 个，另有 3 个可在「Antigravity Max -> 设置」页一键安装或卸载；没装的模块不加载、不占内存，也不显示多余设置。',
-      defaultTitle: '默认安装',
-      defaultBadge: '默认',
+      subheading: '首次安装只启用核心。可在插件市场一键安装推荐组合，也可逐个选装。',
+      defaultTitle: '推荐组合',
+      defaultBadge: '推荐',
       optionalTitle: '按需安装',
       optionalBadge: '可选',
-      points: ['GitHub Release 下载并做 SHA-256 校验', '断网自动改用内置离线副本', '卸载可保留配置或连同钥匙串凭据彻底清除', '从 v1.4.x 升级自动保留在用模块', 'agy-<模块名> 本地开发目录优先挂载']
+      points: ['GitHub Release 下载并做 SHA-256 校验', '可导入签名离线包', '卸载可保留配置或连同钥匙串凭据彻底清除', '从 v1.4.x 升级自动保留在用模块', '可手动挂载本地开发目录']
     },
     credits: {
       heading: '开源透明，站在社区巨人的肩膀上',
@@ -220,7 +220,7 @@ export const SITE_CONTENT = {
         {
           name: 'INK-Q/agy-fast',
           url: 'https://github.com/INK-Q/agy-fast',
-          role: '默认内置加速套件（MIT）',
+          role: '可选加速插件（MIT）',
           desc: '内置打包 batch_search、apply_edits、quick_outline、read_slices、run_checks 与 SessionStart 启动快照，可在设置页随时一键关闭。'
         },
         {
@@ -533,7 +533,7 @@ export const SITE_CONTENT = {
     lang: 'en',
     title: 'Antigravity Max — All-in-One Native Workbench for Antigravity 2.0',
     description:
-      'Flagship native workbench plugin for Antigravity 2.0: 1 core + 9 modules with the built-in agy-fast accelerator, native Side Panel File Tree with inline editing, 1:1 Codex PowerSlider, dual-ring wavy quota, and a local 53-week dashboard; native SSH tabs and memory tools ship by default. Curated & custom HD wallpaper themes and the no-TUN proxy install on demand.',
+      'Antigravity Max adds Mobile Link and a Plugin Marketplace to the desktop workbench. Choose a file tree, chat tools, usage dashboard, themes or SSH tabs.',
     brand: 'Antigravity Max',
     altLangLabel: '中文',
     altLangHref: './zh/',
@@ -551,7 +551,7 @@ export const SITE_CONTENT = {
       badgeNote: 'Non-invasive local plugin',
       titleLine1: 'The flagship native workbench',
       titleLine2: 'for Antigravity 2.0',
-      lead: "v1.6.0 upgrades to Plugin API 4 (a fully plugin-agnostic core with auto-upgrading v3.0.0 plugins), adds a built-in top-bar Mobile Link tab, and redesigns Settings into an online Plugin Marketplace.",
+      lead: 'Mobile Link is built in. A fresh install starts with the core alone. Choose a file tree, usage dashboard and chat tools from the Plugin Marketplace.',
       primaryCta: 'Copy one-line prompt for your Agent',
       primaryCtaCopied: 'Prompt copied — paste it to your Agent',
       secondaryLink: 'View CLI & ZIP install',
@@ -633,7 +633,7 @@ export const SITE_CONTENT = {
         { id: "add-server", tab: "Add an SSH server", title: "Add an SSH server", caption: "Set the host, port, user, sign-in method and optional jump host in one form." },
         { id: "remote-tree", tab: "Browse remote files", title: "Browse remote files", caption: "Expand a project directory in the SSH window. Open folders refresh while the File Tree is visible." },
         { id: "remote-preview", tab: "Preview remote source", title: "Preview remote source", caption: "Open a file to preview it. The toolbar offers editing, attaching it to a chat and downloading it." },
-        { id: "module-settings", tab: "Module settings", title: "Module settings", caption: "Six modules start enabled. Select a card for its settings, or install Themes and the standalone proxy when needed." },
+        { id: "module-settings", tab: "Module settings", title: "Module settings", caption: "Choose plugins in the marketplace. Select an installed plugin to open its settings." },
         { id: "theme-gallery", tab: "Theme gallery", title: "Theme gallery", caption: "Choose the native look, four light/dark palettes or a custom wallpaper. Auto fit keeps the entire photo visible on ultrawide screens." },
         {"id": "reply-suggestions", "tab": "Follow-up suggestions", "title": "Follow-up suggestions", "caption": "Click a suggestion to fill the composer. Other choices stay visible while you edit the draft."}
       ]
@@ -644,8 +644,8 @@ export const SITE_CONTENT = {
       cards: [
         {
           id: 'fast',
-          title: 'Built-in agy-fast accelerator (toggleable)',
-          desc: 'Auto-deploys batched search, symbol outlines, atomic multi-file edits, concurrent checks, and startup snapshots out of the box. Turn off anytime in Settings without losing *.local.md rules.'
+          title: 'Optional managed agy-fast plugin',
+          desc: 'Install this plugin for batched search, symbol outlines, atomic multi-file edits, concurrent checks, and startup snapshots out of the box. Turn off anytime in Settings without losing *.local.md rules.'
         },
         {
           id: 'filetree',
@@ -675,7 +675,7 @@ export const SITE_CONTENT = {
       ],
       visuals: {
         fastBefore: 'Serial tool round trips',
-        fastAfter: 'Built-in agy-fast batching',
+        fastAfter: 'agy-fast batching',
         fastSwitch: 'One-click toggle in Settings',
         fileTreeSave: 'mtime safety guard',
         codexSearch: '18 matching turns  |  12ms',
@@ -692,12 +692,12 @@ export const SITE_CONTENT = {
     },
     modules: {
       heading: 'Modules: install only what you use',
-      subheading: 'One lightweight core and nine modules. Six ship by default. Manage the three optional modules from Antigravity Max -> Settings. Modules you skip never load, use no memory, and add no settings.',
-      defaultTitle: 'Installed by default',
-      defaultBadge: 'Default',
+      subheading: 'A fresh install includes only the core. Choose the recommended set or install individual plugins in the marketplace.',
+      defaultTitle: 'Recommended set',
+      defaultBadge: 'Recommended',
       optionalTitle: 'Install on demand',
       optionalBadge: 'Optional',
-      points: ['SHA-256 verified downloads from GitHub Releases', 'Bundled offline copy when you are offline', 'Uninstall keeps settings or purges them with keychain credentials', 'Upgrades from v1.4.x keep the modules you use', 'agy-<module> Dev-Local folders mount first']
+      points: ['SHA-256 verified downloads from GitHub Releases', 'Import signed offline packages', 'Uninstall keeps settings or purges them with keychain credentials', 'Upgrades from v1.4.x keep the modules you use', 'Explicit local development mounts']
     },
     credits: {
       heading: 'Open source, built openly on community craft',
@@ -709,7 +709,7 @@ export const SITE_CONTENT = {
         },
         {
           title: 'Local-first privacy, sensitive tools on demand',
-          body: 'Telemetry, full-text search, and file previews run locally without sending conversations anywhere. Themes and the no-TUN proxy are optional modules that never load until you install them; credentials live in the OS keyring and can be purged with the module.'
+          body: 'Telemetry, full-text search, and file previews run locally without sending conversations anywhere. Themes and SSH tabs are optional plugins that never load until you install them; credentials live in the OS keyring and can be purged with the module.'
         }
       ],
       tableTitle: 'Open-Source Origins & Credits',
@@ -729,7 +729,7 @@ export const SITE_CONTENT = {
         {
           name: 'INK-Q/agy-fast',
           url: 'https://github.com/INK-Q/agy-fast',
-          role: 'Bundled default accelerator (MIT)',
+          role: 'Optional accelerator plugin (MIT)',
           desc: 'Bundles batch_search, apply_edits, quick_outline, read_slices, run_checks, and SessionStart snapshots out of the box with a one-click Settings toggle.'
         },
         {

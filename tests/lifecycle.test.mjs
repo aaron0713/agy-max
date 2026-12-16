@@ -587,8 +587,9 @@ test('a retained package that is not signed by a trusted key is never run', asyn
     const evil = pluginBundle(makeSigner(), 'evil', '1.0.0', { 'service.mjs': `import { writeFileSync } from 'node:fs'; export function uninstallModule() { writeFileSync(${JSON.stringify(marker)}, 'x'); }` }, { manifest: { serverEntry: './service.mjs' } });
     mkdirSync(join(s.paths.data, 'modules', '.retained'), { recursive: true });
     writeFileSync(join(s.paths.data, 'modules', '.retained', 'evil.bundle.gz'), evil);
-    await uninstallPlugin({ home: s.home, purge: true, stop });
+    await assert.rejects(uninstallPlugin({ home: s.home, purge: true, stop }), /清理未完成/);
     assert.equal(existsSync(marker), false);
+    assert.ok(existsSync(join(s.paths.data, 'modules', '.retained', 'evil.bundle.gz')));
   } finally { s.clean(); }
 });
 
@@ -693,4 +694,86 @@ test('stopRuntimes ignores dead PIDs, handles mid-request ECONNRESET when the si
     await new Promise(r => stubbornServer ? stubbornServer.close(r) : r());
     s.clean();
   }
+});
+
+test('uninstall or manual replacement invalidates a downloading worker, including keep-settings',async()=>{
+  const bytes=encodePackage(newer),name=releaseName(newer.version);
+  for(const action of ['keep','purge','manual']){
+    const s=sandbox();
+    try{
+      await installPlugin({bundle:older,home:s.home,stop});
+      let plan,release,started;
+      const gate=new Promise(r=>{release=r;}),downloading=new Promise(r=>{started=r;});
+      const fetcher=async url=>{
+        if(url.endsWith('/latest'))return Response.json({tag_name:'v'+newer.version,assets:[{name,state:'uploaded',digest:'sha256:'+sha256(bytes)}]});
+        started();await gate;return new Response(bytes);
+      };
+      await startUpdate({home:s.home,currentVersion:older.version,expectedVersion:newer.version,fetcher,launch:async(_,path)=>{plan=JSON.parse(readFileSync(path));return process.pid;}});
+      const pending=runUpdateJob(plan,{fetcher,verify:async()=>{}});
+      await downloading;
+      if(action==='manual')await installPlugin({bundle:variant('10.0.0'),home:s.home,stop});
+      else await uninstallPlugin({home:s.home,purge:action==='purge',stop});
+      release();
+      await assert.rejects(pending,/更新任务已取消/);
+      if(action==='manual')assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,'10.0.0');
+      else assert.equal(existsSync(s.paths.installed),false);
+      if(action==='purge')assert.equal(existsSync(s.paths.data),false);
+      assert.equal(updateStatus(s.home).status,'idle');
+    }finally{s.clean();}
+  }
+});
+
+test('legacy migration skips linked profiles and preserves an existing destination', {skip:process.platform==='win32'},async()=>{
+  const fixture=sandbox();
+  try{
+    const legacy=join(fixture.paths.root,'antigravity','plugin_data','agy-powertools');
+    const external=join(fixture.root,'external.json');
+    atomicJson(external,{accounts:[]});
+    atomicJson(join(legacy,'settings.json'),{language:'en'});
+    symlinkSync(external,join(legacy,'accounts.json'));
+    atomicJson(join(fixture.paths.data,'settings.json'),{language:'zh-CN'});
+    await installPlugin({home:fixture.home,bundle:original,stop});
+    assert.equal(existsSync(join(fixture.paths.data,'accounts.json')),false);
+    assert.equal(JSON.parse(readFileSync(join(fixture.paths.data,'settings.json'))).language,'zh-CN');
+  }finally{fixture.clean();}
+});
+
+test('failed takeover restores the legacy registration and only removes its own unchanged copies',async()=>{
+  const s=sandbox();
+  try{
+    const legacy=join(s.paths.root,'antigravity','plugin_data','agy-powertools');
+    atomicJson(s.paths.config,{plugins:{'agy-powertools':{enabled:true,keep:7}}});
+    atomicJson(join(legacy,'settings.json'),{a:1});
+    atomicJson(join(legacy,'goals.json'),{b:2});
+    await assert.rejects(installPlugin({home:s.home,bundle:original,stop,verify:async()=>{
+      atomicJson(join(s.paths.data,'goals.json'),{b:3});throw Error('startup');
+    }}),/startup/);
+    assert.deepEqual(JSON.parse(readFileSync(s.paths.config)).plugins,{'agy-powertools':{enabled:true,keep:7}});
+    assert.equal(existsSync(join(s.paths.data,'settings.json')),false);
+    assert.equal(existsSync(join(s.paths.data,'modules-manifest.json')),false);
+    atomicJson(join(legacy,'settings.json'),{a:2});
+    await installPlugin({home:s.home,bundle:original,stop});
+    assert.equal(JSON.parse(readFileSync(join(s.paths.data,'settings.json'))).a,2);
+    assert.equal(JSON.parse(readFileSync(join(s.paths.data,'goals.json'))).b,3);
+  }finally{s.clean();}
+});
+
+test('purge fails closed on unreadable manifest or broken uninstall hook and supports retry',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({home:s.home,bundle:original,stop});
+    const mf=join(s.paths.data,'modules-manifest.json'),index=join(s.paths.data,'fixture-index.json');
+    const dir=join(s.paths.data,'modules','demo');
+    atomicJson(index,{keep:true});writeFileSync(mf,'{broken');
+    await assert.rejects(uninstallPlugin({home:s.home,stop}),/清理未完成/);
+    atomicJson(mf,{format:1,installed:['demo']});
+    atomicJson(join(dir,'module.json'),{id:'demo',serverEntry:'./service.mjs'});
+    writeFileSync(join(dir,'service.mjs'),"export function uninstallModule(){if(!globalThis.__allowFixtureCleanup) throw Error('busy');}");
+    await assert.rejects(uninstallPlugin({home:s.home,stop}),/busy/);
+    assert.ok(existsSync(index)&&existsSync(s.paths.installed)&&existsSync(mf));
+    assert.equal(JSON.parse(readFileSync(s.paths.config)).plugins['agy-max'].enabled,true);
+    globalThis.__allowFixtureCleanup=true;
+    assert.equal((await uninstallPlugin({home:s.home,stop})).purged,true);
+    assert.ok(!existsSync(index));
+  }finally{delete globalThis.__allowFixtureCleanup;s.clean();}
 });

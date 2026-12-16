@@ -348,3 +348,317 @@ test('completed subagents are never hoisted or pinned to session tail while runn
     bridge.dispose();
   }
 });
+
+test('windowed follow preserves history order and keeps a visible window after session rewind', async () => {
+  const waitFor = async (predicate, timeoutMs = 1500) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail('timed out waiting for session update');
+  };
+  const applyUpdate = (current, update) => [
+    ...current.slice(0, update.start),
+    ...(Array.isArray(update.items) ? update.items : [])
+  ].slice(0, update.count);
+
+  const cases = [
+    { remaining: 3, visible: ['message-1', 'message-2'], reopened: ['message-1', 'message-2'] },
+    { remaining: 4, visible: ['message-2', 'message-3'], reopened: ['message-2', 'message-3'] },
+    { remaining: 5, visible: ['message-3', 'message-4'], reopened: ['message-3', 'message-4'] },
+    { remaining: 6, visible: ['message-4', 'message-5'], reopened: ['message-4', 'message-5'] }
+  ];
+
+  for (const item of cases) {
+    let total = 6;
+    const emitted = [];
+    const peer = {
+      remote: `phone-rewind-${item.remaining}`,
+      emit: async (type, data) => {
+        if (type === 'session') emitted.push(data);
+      },
+      onEvent: () => () => {},
+      onClose: () => () => {}
+    };
+    const adapter = {
+      active: true,
+      mobileListWorkspace: () => ({
+        projects: [{ id: 'project', name: 'sample', path: '/tmp/demo', folderUri: 'file:///tmp/demo' }],
+        conversations: [{ id: 'c-rewind', projectId: 'project', title: 'chat', status: 'idle', updatedAtMs: 1 }],
+        models: []
+      }),
+      mobileReadSession: async () => ({
+        ok: true,
+        cascadeId: 'c-rewind',
+        steps: Array.from({ length: total }, (_, index) => ({
+          type: 'user',
+          text: `message-${index}`,
+          stepIndex: index,
+          status: 'done'
+        })),
+        live: { running: false, waiting: false },
+        hasEarlier: false,
+        subagents: []
+      }),
+      mobileReadSubagents: async () => ({ ok: true, cascadeId: 'c-rewind', subagents: [] })
+    };
+    const bridge = createSessionBridge({
+      ctx: {
+        hubWindows: {
+          list: () => [{ targetId: 'win-rewind', open: true, connected: true }],
+          evalIn: async (_targetId, expr) => new Function('globalThis', `return (${expr});`)({
+            __agyNativeAdapter: { active: true },
+            __agyMobileAdapter: adapter
+          })
+        }
+      },
+      statePollMs: 0,
+      sessionPollMs: 20
+    });
+    bridge.attachPeer(peer, { acks: false });
+    try {
+      await bridge.handleRpc(peer, 'state', {});
+      const opened = await bridge.handleRpc(peer, 'open', { session: 'c-rewind', window: 2 });
+      assert.deepEqual(opened.items.map(x => x.text), ['message-4', 'message-5']);
+
+      total = item.remaining;
+      if (item.remaining === 6) {
+        await new Promise(resolve => setTimeout(resolve, 70));
+        assert.equal(emitted.length, 0, 'unchanged history must not emit a clearing update');
+      } else {
+        await waitFor(() => emitted.length > 0);
+      }
+
+      let visible = opened.items;
+      for (const update of emitted) {
+        assert.ok(update.count > 0, `rewind to ${item.remaining} must not clear the visible window`);
+        visible = applyUpdate(visible, update);
+      }
+      assert.deepEqual(visible.map(x => x.text), item.visible);
+
+      const earlier = await bridge.handleRpc(peer, 'earlier', { session: 'c-rewind', count: 50 });
+      const expectedEarlier = Array.from({ length: item.remaining - visible.length }, (_, index) => `message-${index}`);
+      assert.deepEqual(earlier.items.map(x => x.text), expectedEarlier, 'earlier paging must stay in ascending history order');
+      assert.equal(earlier.earlier, false);
+      assert.deepEqual(
+        [...earlier.items, ...visible].map(x => x.text),
+        Array.from({ length: item.remaining }, (_, index) => `message-${index}`)
+      );
+
+      const reopened = await bridge.handleRpc(peer, 'open', { session: 'c-rewind', window: 2 });
+      assert.deepEqual(reopened.items.map(x => x.text), item.reopened);
+    } finally {
+      bridge.dispose();
+    }
+  }
+});
+
+test('capped subagent detail refresh preserves previously loaded completed agents in place', async () => {
+  const waitFor = async (predicate, timeoutMs = 1500) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate()) return;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.fail('timed out waiting for refreshed subagents');
+  };
+  const applyUpdate = (current, update) => [
+    ...current.slice(0, update.start),
+    ...(Array.isArray(update.items) ? update.items : [])
+  ].slice(0, update.count);
+
+  const baseSteps = [
+    { stepIndex: 0, type: 'user', text: 'Run a worker', status: 'done' },
+    { stepIndex: 1, type: 'tool', toolName: 'swarm', status: 'done', args: { action: 'add', name: 'worker' }, result: 'added' },
+    { stepIndex: 2, type: 'assistant', text: 'Worker completed', status: 'done' }
+  ];
+  const oldCompleted = {
+    id: 'sub-1',
+    name: 'worker',
+    status: 'done',
+    startedAtMs: 1_780_000_000_000,
+    result: 'RESULT_KEPT_IN_OLD_CACHE',
+    steps: []
+  };
+  const latestCompleted = Array.from({ length: 8 }, (_, index) => ({
+    id: `sub-new-${index}`,
+    name: `latest-${index}`,
+    status: 'done',
+    startedAtMs: 1_780_000_000_001 + index,
+    result: `latest result ${index}`,
+    steps: []
+  }));
+  let expanded = false;
+  let rewound = false;
+  let detailCalls = 0;
+  const detailRequests = [];
+  const emitted = [];
+  const peer = {
+    remote: 'phone-nine',
+    emit: async (type, data) => {
+      if (type === 'session') emitted.push(data);
+    },
+    onEvent: () => () => {},
+    onClose: () => () => {}
+  };
+  const adapter = {
+    active: true,
+    mobileListWorkspace: () => ({
+      projects: [{ id: 'p1', name: 'demo', path: '/tmp/synthetic', folderUri: 'file:///tmp/synthetic' }],
+      conversations: [{ id: 'c-nine', projectId: 'p1', title: 'old worker', updatedAtMs: 1, status: 'idle' }],
+      models: []
+    }),
+    mobileReadSession: async () => ({
+      ok: true,
+      cascadeId: 'c-nine',
+      steps: expanded
+        ? (rewound ? baseSteps.slice(0, 1) : baseSteps).concat(latestCompleted.map((agent, index) => ({
+          stepIndex: index + 3,
+          type: 'tool',
+          toolName: 'swarm',
+          status: 'done',
+          args: { action: 'add', name: agent.name },
+          result: 'added'
+        })))
+        : baseSteps,
+      live: { running: false, waiting: false },
+      subagents: rewound ? latestCompleted : expanded ? [oldCompleted, ...latestCompleted] : [oldCompleted]
+    }),
+    mobileReadSubagents: async (_cascadeId, opts) => {
+      detailCalls++;
+      detailRequests.push({ ...opts });
+      return {
+        ok: true,
+        cascadeId: 'c-nine',
+        subagents: (detailCalls === 1 ? [oldCompleted] : [...latestCompleted, oldCompleted])
+          .slice(0, opts.maxSubagents)
+      };
+    }
+  };
+  const bridge = createSessionBridge({
+    ctx: {
+      hubWindows: {
+        list: () => [{ targetId: 'win-nine', open: true, connected: true }],
+        evalIn: async (_targetId, expr) => new Function('globalThis', `return (${expr});`)({
+          __agyNativeAdapter: { active: true },
+          __agyMobileAdapter: adapter
+        })
+      }
+    },
+    statePollMs: 0,
+    sessionPollMs: 20,
+    subagentActivePollMs: 10,
+    subagentIdlePollMs: 10,
+    subagentInitialWaitMs: 500
+  });
+  bridge.attachPeer(peer, { acks: false });
+  try {
+    await bridge.handleRpc(peer, 'state', {});
+    const opened = await bridge.handleRpc(peer, 'open', { session: 'c-nine' });
+    assert.deepEqual(
+      opened.items.filter(x => x.t === 'agent').map(x => ({ id: x.id, result: x.result })),
+      [{ id: 'sub-1', result: 'RESULT_KEPT_IN_OLD_CACHE' }]
+    );
+
+    expanded = true;
+    await waitFor(() => emitted.some(update =>
+      Array.isArray(update.items) && update.items.some(x => x.t === 'agent' && x.id === 'sub-new-7')
+    ));
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    let visible = opened.items;
+    for (const update of emitted) visible = applyUpdate(visible, update);
+    const agentItems = visible.filter(x => x.t === 'agent');
+    assert.deepEqual(
+      agentItems.map(x => x.id),
+      ['sub-1', ...latestCompleted.map(x => x.id)],
+      'old completed agent and all eight newer agents must stay in their in-place timeline order'
+    );
+    assert.equal(agentItems[0].result, 'RESULT_KEPT_IN_OLD_CACHE');
+    assert.equal(visible[1].t, 'agent', 'old completed agent must remain at its original swarm(add) position');
+    assert.equal(visible.filter(x => x.t === 'tool' && x.target === 'Spawn @worker').length, 0);
+    assert.ok(detailRequests.length > 1);
+    assert.ok(detailRequests.every(req => req.maxSubagents === 8), 'subagent detail request cap must remain 8');
+
+    rewound = true;
+    latestCompleted[0] = { ...latestCompleted[0], name: 'worker' };
+    const priorCalls = detailCalls;
+    await waitFor(() => detailCalls >= priorCalls + 2);
+    await bridge.handleRpc(peer, 'close', { session: 'c-nine' });
+    const reopened = await bridge.handleRpc(peer, 'open', { session: 'c-nine' });
+    const current = reopened.items.filter(item => item.t === 'agent');
+    assert.deepEqual(current.map(item => item.id), latestCompleted.map(agent => agent.id));
+    assert.equal(current[0].result, 'latest result 0');
+  } finally {
+    bridge.dispose();
+  }
+});
+
+test('subagent session caches evict least-recently-used sessions to stay bounded', async () => {
+  const conversations = Array.from({ length: 65 }, (_, index) => ({
+    id: `c-lru-${index}`,
+    projectId: 'p1',
+    title: `Session ${index}`,
+    updatedAtMs: index + 1,
+    status: 'idle'
+  }));
+  const detailCalls = new Map();
+  const peer = {
+    remote: 'phone-lru',
+    emit: async () => {},
+    onEvent: () => () => {},
+    onClose: () => () => {}
+  };
+  const adapter = {
+    active: true,
+    mobileListWorkspace: () => ({
+      projects: [{ id: 'p1', name: 'demo', path: '/tmp/demo', folderUri: 'file:///tmp/demo' }],
+      conversations,
+      models: []
+    }),
+    mobileReadSession: async cascadeId => ({
+      ok: true,
+      cascadeId,
+      steps: [{ stepIndex: 0, type: 'user', text: 'hello', status: 'done' }],
+      live: { running: false, waiting: false },
+      subagents: []
+    }),
+    mobileReadSubagents: async cascadeId => {
+      detailCalls.set(cascadeId, (detailCalls.get(cascadeId) || 0) + 1);
+      return { ok: true, cascadeId, subagents: [] };
+    }
+  };
+  const bridge = createSessionBridge({
+    ctx: {
+      hubWindows: {
+        list: () => [{ targetId: 'win-lru', open: true, connected: true }],
+        evalIn: async (_targetId, expr) => new Function('globalThis', `return (${expr});`)({
+          __agyNativeAdapter: { active: true },
+          __agyMobileAdapter: adapter
+        })
+      }
+    },
+    statePollMs: 0,
+    sessionPollMs: 60_000,
+    subagentInitialWaitMs: 500
+  });
+  bridge.attachPeer(peer, { acks: false });
+  try {
+    await bridge.handleRpc(peer, 'state', {});
+    for (const conv of conversations) {
+      await bridge.handleRpc(peer, 'open', { session: conv.id });
+      await bridge.handleRpc(peer, 'close', { session: conv.id });
+    }
+
+    await bridge.handleRpc(peer, 'open', { session: conversations[0].id });
+    assert.equal(detailCalls.get(conversations[0].id), 2, 'oldest session cache should be evicted after the LRU limit');
+    await bridge.handleRpc(peer, 'close', { session: conversations[0].id });
+
+    await bridge.handleRpc(peer, 'open', { session: conversations.at(-1).id });
+    assert.equal(detailCalls.get(conversations.at(-1).id), 1, 'recent session cache should remain warm');
+    await bridge.handleRpc(peer, 'close', { session: conversations.at(-1).id });
+  } finally {
+    bridge.dispose();
+  }
+});

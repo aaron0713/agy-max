@@ -23,7 +23,7 @@ try{
     }
   }
 }catch(error){
-  if(process.argv.includes('--json'))console.log(JSON.stringify({removed:false,purged:false,error:error.message,credentials:error.credentials}));
+  if(process.argv.includes('--json'))console.log(JSON.stringify({removed:false,purged:false,error:error.message,credentials:error.credentials,cleanupFailures:error.cleanupFailures}));
   console.error('卸载失败：'+error.message);
   for(const item of error.credentials?.failures||[])console.error(`${item.kind} ${item.id}：${item.error}`);
   process.exitCode=1;

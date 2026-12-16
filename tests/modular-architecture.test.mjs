@@ -207,6 +207,36 @@ test('uninstall stops the plugin before deleting it, keeps settings for reinstal
   }
 });
 
+test('purge preserves selection, code and indexes until cleanup succeeds on retry', async context => {
+  const sandbox = makeSandbox();
+  context.after(sandbox.clean);
+  const bundle = pluginBundle(signer, 'demo', '1.0.0', {}, { manifest: { dataFiles: ['index.json'] } });
+  const failures = [
+    () => { throw new Error('busy'); },
+    () => ({ ok: false, error: 'busy' }),
+    () => ({ credentialFailures: [{ kind: 'credential-index', error: 'busy' }], keepDataFiles: ['index.json'] }),
+    () => ({ failures: [{ error: 'busy' }] }),
+    () => ({ cleanupFailures: [{ error: 'busy' }] })
+  ];
+  const registry = makeRegistry(sandbox, { stopModule: () => failures.shift()?.() });
+  await registry.importOffline(bundle);
+  const dir = registry.moduleDir('demo');
+  const index = join(sandbox.dataDir, 'index.json');
+  writeFileSync(index, 'original');
+  while (failures.length) {
+    const result = await registry.uninstallModule('demo', { purgeData: true });
+    assert.equal(result.ok, false);
+    assert.equal(result.purged, false);
+    assert.match(result.error, /busy/);
+    assert.equal(registry.moduleDir('demo'), dir);
+    assert.deepEqual(registry.ensureInitialized().explicitlyUninstalled, []);
+    assert.equal(readFileSync(index, 'utf8'), 'original');
+  }
+  assert.ok((await registry.uninstallModule('demo', { purgeData: true })).purged);
+  assert.equal(existsSync(index), false);
+  assert.equal(existsSync(dir), false);
+});
+
 test('purge keeps the index files a plugin names when it could not delete its secrets', async () => {
   const s = makeSandbox();
   try {
@@ -922,3 +952,85 @@ test('Page renders built-in Mobile Link top tab and Proposal A Plugin Marketplac
   assert.equal(findNodes(previewPane, n => n.props?.['data-testid'] === 'agy-market-preview-install-optics').length, 1);
 });
 
+
+test('catalog installation uses the newest signed build and will not fall back to an older version', async t => {
+  const s=makeSandbox(); t.after(s.clean);
+  const make=version=>release(signer,[{id:'optics',version,bytes:optics(version)}]);
+  const gh={release:make('2.0.0')};
+  const {fetcher,calls}=fakeGithub(gh);
+  const reg=makeRegistry(s,{fetcher});
+  await reg.refreshCatalog();
+  await reg.importOffline(offlineCollection(make('2.2.0')));
+  assert.equal((await reg.installModule('optics')).version,'2.2.0');
+  assert.equal(reg.listModules()[0].updateAvailable,false);
+  assert.equal(calls.filter(url=>url.endsWith('.bundle.gz')).length,0);
+  gh.release=make('2.3.0');
+  await reg.refreshCatalog();
+  await reg.importOffline(offlineCollection(make('2.0.0')));
+  gh.offline=true;
+  await assert.rejects(reg.updateModule('optics'),/无法获取/);
+  await assert.rejects(reg.importOffline(optics('2.0.0')),/降级/);
+  assert.equal(reg.moduleManifest('optics').version,'2.2.0');
+});
+
+test('a reinstall verifies every installed file and rebuilds missing or changed files',async t=>{
+  const s=makeSandbox();t.after(s.clean);
+  const reg=makeRegistry(s);
+  const bytes=optics();
+  await reg.importOffline(bytes);
+  const old=reg.moduleDir('optics');
+  rmSync(join(old,'service.mjs'));writeFileSync(join(old,'prism-optics.js'),'changed');
+  await reg.importOffline(bytes);
+  const repaired=reg.moduleDir('optics');
+  assert.notEqual(repaired,old);
+  assert.match(readFileSync(join(repaired,'service.mjs'),'utf8'),/2\.0\.0/);
+  assert.match(readFileSync(join(repaired,'prism-optics.js'),'utf8'),/2\.0\.0/);
+  reg.confirmLoaded('optics');
+  assert.equal(existsSync(old),false);
+});
+
+test('legacy proxy selection is retired without touching settings or future API-compatible packages',async t=>{
+  for(const key of ['pendingLegacy','installed']){
+    const s=makeSandbox();t.after(s.clean);
+    const settings=join(s.dataDir,'settings.json');
+    writeFileSync(settings,'{"proxyEnabled":true}');
+    writeFileSync(join(s.dataDir,'modules-manifest.json'),JSON.stringify({format:1,installed:[],[key]:['proxy'],explicitlyUninstalled:['optics']}));
+    const reg=makeRegistry(s);
+    assert.deepEqual(await reg.repairSelected(),[]);
+    assert.deepEqual(reg.ensureInitialized().explicitlyUninstalled,['optics']);
+    assert.equal(readFileSync(settings,'utf8'),'{"proxyEnabled":true}');
+    assert.ok(!reg.listModules().some(x=>x.id==='proxy'));
+    await reg.importOffline(pluginBundle(signer,'proxy','4.0.0'));
+    assert.ok(reg.isActive('proxy'));
+  }
+});
+
+test('a pending deletion cannot erase the plugin installed while its directory was busy',async t=>{
+  const s=makeSandbox();t.after(s.clean);
+  const fs=(await import('node:fs')).default;
+  const {syncBuiltinESMExports}=await import('node:module');
+  const reg=makeRegistry(s);
+  await reg.importOffline(optics());
+  const root=dirname(reg.moduleDir('optics')),orig=fs.rmSync;
+  try{
+    fs.rmSync=(p,...args)=>{if(p===root)throw Object.assign(Error('busy'),{code:'EBUSY'});return orig(p,...args);};
+    syncBuiltinESMExports();
+    assert.ok((await reg.uninstallModule('optics')).removalPending);
+    await reg.importOffline(optics('2.1.0'));
+  }finally{fs.rmSync=orig;syncBuiltinESMExports();}
+  const restart=makeRegistry(s);
+  assert.equal(restart.moduleManifest('optics').version,'2.1.0');
+  assert.deepEqual(restart.ensureInitialized().pendingRemoval,[]);
+});
+
+test('a fallback manifest is read-only even when the user requests a mutation',async t=>{
+  const s=makeSandbox();t.after(s.clean);
+  const reg=makeRegistry(s);await reg.importOffline(optics());
+  const path=join(s.dataDir,'modules-manifest.json'),dir=reg.moduleDir('optics');
+  writeFileSync(path,'{broken');
+  assert.ok(reg.ensureInitialized().readError);
+  await assert.rejects(reg.uninstallModule('optics'),/清单/);
+  await assert.rejects(reg.importOffline(optics('3.0.0')),/清单/);
+  assert.equal(readFileSync(path,'utf8'),'{broken');
+  assert.ok(existsSync(dir));
+});
