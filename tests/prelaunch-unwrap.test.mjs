@@ -35,7 +35,7 @@ test('preattachUnwrap releases every paused target and unwraps /main.js before i
         queueMicrotask(async () => {
           await listener({ method: 'Target.attachedToTarget', params: { sessionId: 'S-page', targetInfo: { type: 'page' }, waitingForDebugger: true } });
           await listener({ method: 'Target.attachedToTarget', params: { sessionId: 'S-worker', targetInfo: { type: 'service_worker' }, waitingForDebugger: true } });
-          await listener({ method: 'Fetch.requestPaused', sessionId: 'S-page', params: { requestId: 'r1', request: { url: 'https://127.0.0.1:5123/main.js', method: 'GET' }, responseStatusCode: 200, responseHeaders: [{ name: 'ETag', value: 'x' }] } });
+          await listener({ method: 'Fetch.requestPaused', sessionId: 'S-page', params: { requestId: 'r1', request: { url: 'https://127.0.0.1:5123/main.js?v=2247c7df', method: 'GET' }, responseStatusCode: 200, responseHeaders: [{ name: 'ETag', value: 'x' }] } });
           await listener({ method: 'Fetch.requestPaused', sessionId: 'S-page', params: { requestId: 'r2', request: { url: 'https://cdn.example.com/main.js', method: 'GET' }, responseStatusCode: 200 } });
         });
       }
@@ -55,6 +55,7 @@ test('preattachUnwrap releases every paused target and unwraps /main.js before i
   const at = (sid, method) => sent.findIndex(s => s.sessionId === sid && s.method === method);
   assert.ok(at('S-page', 'Fetch.enable') >= 0 && at('S-page', 'Fetch.enable') < at('S-page', 'Runtime.runIfWaitingForDebugger'), 'interception is on before the page resumes');
   assert.ok(at('S-worker', 'Runtime.runIfWaitingForDebugger') >= 0);
+  assert.equal(sent[at('S-page', 'Fetch.enable')].params.patterns[0].urlPattern, '*/main.js*');
   assert.equal(at('S-worker', 'Fetch.enable'), -1);
   const fulfill = sent.find(s => s.sessionId === 'S-page' && s.method === 'Fetch.fulfillRequest');
   assert.equal(fulfill.params.requestId, 'r1');

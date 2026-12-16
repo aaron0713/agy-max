@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   DEFAULT_PROXY_BYPASS,
   createProxyFetcher,
+  httpsRequestThroughProxy,
   isValidProxyBypass,
   isValidProxyUrl,
   maskProxyUrl,
@@ -152,4 +154,71 @@ test('the OS system proxy is read from reg/scutil output and used only when sett
   assert.equal(resolveEffectiveProxyConfig({ dataDir, env: { HTTPS_PROXY: 'http://127.0.0.1:9999' }, systemProxy }).proxyUrl, 'http://127.0.0.1:9999');
   writeFileSync(join(dataDir, 'settings.json'), JSON.stringify({ proxyEnabled: true, proxyUrl: 'http://127.0.0.1:7897' }));
   assert.equal(resolveEffectiveProxyConfig({ dataDir, env: {}, systemProxy }).proxyUrl, 'http://127.0.0.1:7897');
+});
+
+test('httpsRequestThroughProxy defaults to Connection: keep-alive and closes the CONNECT tunnel after draining', async t => {
+  const psk = Buffer.alloc(16, 7);
+  const payload = Buffer.from('a'.repeat(32 * 1024));
+  let seenConnection = '';
+  const upstream = https.createServer({
+    minVersion: 'TLSv1.2',
+    maxVersion: 'TLSv1.2',
+    ciphers: 'PSK-AES128-GCM-SHA256',
+    pskCallback: () => psk
+  }, (req, res) => {
+    seenConnection = String(req.headers.connection || '');
+    res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(payload.length) });
+    res.write(payload.subarray(0, 16 * 1024));
+    setTimeout(() => res.end(payload.subarray(16 * 1024)), 20);
+  });
+  await new Promise((resolve, reject) => {
+    upstream.once('error', reject);
+    upstream.listen(0, '127.0.0.1', resolve);
+  });
+  const upstreamPort = upstream.address().port;
+  t.after(() => new Promise(done => upstream.close(() => done())));
+
+  let resolveTunnelClosed;
+  const tunnelClosed = new Promise(resolve => { resolveTunnelClosed = resolve; });
+  const proxy = await listenTcp(clientSock => {
+    let head = Buffer.alloc(0);
+    const onData = chunk => {
+      head = Buffer.concat([head, chunk]);
+      const end = head.indexOf('\r\n\r\n');
+      if (end === -1) return;
+      clientSock.off('data', onData);
+      const rest = head.subarray(end + 4);
+      const remote = net.connect(upstreamPort, '127.0.0.1', () => {
+        clientSock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        if (rest.length) remote.write(rest);
+        clientSock.pipe(remote);
+        remote.pipe(clientSock);
+      });
+      clientSock.once('close', () => { remote.destroy(); resolveTunnelClosed(); });
+      remote.once('close', () => clientSock.destroy());
+      clientSock.on('error', () => remote.destroy());
+      remote.on('error', () => clientSock.destroy());
+    };
+    clientSock.on('data', onData);
+  });
+  t.after(() => proxy.close());
+
+  const res = await httpsRequestThroughProxy(`https://proxy-test.example:${upstreamPort}/bundle.gz`, `http://127.0.0.1:${proxy.port}`, {
+    tlsOptions: {
+      minVersion: 'TLSv1.2',
+      maxVersion: 'TLSv1.2',
+      ciphers: 'PSK-AES128-GCM-SHA256',
+      pskCallback: () => ({ identity: 'agy-proxy-test', psk }),
+      checkServerIdentity: () => undefined
+    }
+  });
+  assert.equal(res.status, 200);
+  const body = Buffer.from(await res.arrayBuffer());
+  assert.equal(body.length, payload.length);
+  assert.ok(body.equals(payload));
+  assert.equal(seenConnection.toLowerCase(), 'keep-alive');
+  await Promise.race([
+    tunnelClosed,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('CONNECT tunnel did not close after response drain')), 2000))
+  ]);
 });

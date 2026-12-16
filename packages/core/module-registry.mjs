@@ -167,7 +167,15 @@ function githubRepoPath(url) {
   }
 }
 
-async function fetchBytes(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = 20000 } = {}) {
+function isRetryableStreamError(err) {
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return false;
+  const code = String(err?.code || err?.cause?.code || '').toUpperCase();
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET') return true;
+  const msg = String(err?.message || '').toLowerCase();
+  return msg === 'aborted' || msg.includes('socket hang up') || msg === 'terminated';
+}
+
+async function fetchBytesOnce(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeoutMs = 20000 } = {}) {
   const res = await fetcher(url, { signal: AbortSignal.timeout(timeoutMs), redirect: 'follow' });
   if (!res?.ok) throw new Error(`HTTP ${res?.status || 0}`);
   if (res.url) {
@@ -188,6 +196,16 @@ async function fetchBytes(url, fetcher, { maxBytes = MAX_DOWNLOAD_BYTES, timeout
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length > maxBytes) throw new Error('插件下载包过大');
   return buf;
+}
+
+async function fetchBytes(url, fetcher, opts = {}) {
+  try {
+    return await fetchBytesOnce(url, fetcher, opts);
+  } catch (error) {
+    if (!isRetryableStreamError(error)) throw error;
+    await new Promise(resolve => setTimeout(resolve, 150));
+    return fetchBytesOnce(url, fetcher, opts);
+  }
 }
 
 // Writes what active plugins declare into the Antigravity plugin folder: their rule files and agent hooks.
@@ -256,7 +274,7 @@ export function createModuleRegistry({
   dataDir = join(resolve(home), '.gemini', 'antigravity', 'plugin_data', 'agy-max'),
   settingsStore = null,
   defaultSettings = {},
-  version = '1.6.1',
+  version = '1.6.2',
   pluginsUrl = '',
   fetcher = globalThis.fetch,
   syncIntegrations = false,
@@ -1061,12 +1079,14 @@ export function createModuleRegistry({
   }
 
   // Leaving developer mode never touches the developer's directory; the earlier store copy (if any) takes over again.
-  function unmountDev(id) {
+  async function unmountDev(id) {
+    if (!isValidModuleId(id)) throw new Error(`无效的插件标识: ${id}`);
     updateManifest(m => {
       const mounts = { ...(m.devMounts || {}) };
       delete mounts[id];
       m.devMounts = mounts;
     });
+    if (typeof onModulesChanged === 'function') await onModulesChanged({ action: 'unmountDev', id, activeIds: activeIds() });
     return listModules();
   }
 
