@@ -83,6 +83,29 @@ test('patchWorkbenchScript patches both pre-2.41 and 2.41+ menu serializer and l
   assert.doesNotThrow(() => new Function(r2.body));
 });
 
+test('patchWorkbenchScript raises only the i18n catalog fetch timeout floor while preserving unrelated timeouts', async () => {
+  const bundle = `(function(){'use strict';`
+    + `function other(d){return AbortSignal.timeout(d);}`
+    + `async function loadCatalog(a,b,c,d){let h={credentials:"same-origin"};d>0&&typeof AbortSignal!=="undefined"&&typeof AbortSignal.timeout==="function"&&(h.signal=AbortSignal.timeout(d));let k=await c(a,h);if(!k.ok)return console.warn(\`[i18n] Failed to fetch catalog for locale \${b}: HTTP \${k.status}\`),{catalog:null};return{catalog:await k.json()};}`
+    + `globalThis.__test={other,loadCatalog};`
+    + `}).call(this);`;
+  const res = patchWorkbenchScript(bundle);
+  assert.equal(res.i18nTimeoutPatched, true);
+  assert.doesNotThrow(() => new Function(res.body));
+  const seen = [];
+  const ctx = vm.createContext({
+    AbortSignal: { timeout: ms => { seen.push(ms); return { ms }; } },
+    console: { warn() {} }
+  });
+  vm.runInContext(res.body, ctx);
+  const fetchOk = async () => ({ ok: true, json: async () => ({ ok: 1 }) });
+  ctx.__test.other(500);
+  await ctx.__test.loadCatalog('/i18n/en.json', 'en', fetchOk, 1500);
+  await ctx.__test.loadCatalog('/i18n/en.json', 'en', fetchOk, 45000);
+  await ctx.__test.loadCatalog('/i18n/en.json', 'en', fetchOk, 0);
+  assert.deepEqual(seen, [500, 30000, 45000]);
+});
+
 test('native-bindings resolves 2.41 CompactTooltip memo component and i18n sidebarItems/projectHeader', () => {
   const bindingsSrc = readFileSync(new URL('../lib/native-bindings.js', import.meta.url), 'utf8');
   const memoTooltip = { $$typeof: Symbol.for('react.memo'), type: function ({ id }) { return id; }, displayName: 'CompactTooltip' };
