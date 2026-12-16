@@ -353,9 +353,7 @@ test('recent titles follow the active first turn even when its replacement is be
   writeFileSync(file, [first, filler].map(step => JSON.stringify(step)).join('\n') + '\n');
   const title = () => listRecentConversations({ appDataDir: root })[0].title;
   assert.equal(title(), 'old title');
-  const time = statSync(file).mtimeMs;
   appendFileSync(file, JSON.stringify({ ...first, content: '修改后的首条消息\n继续' }));
-  utimesSync(file, time / 1000, time / 1000 + 1);
   assert.equal(title(), '修改后的首条消息');
 });
 

@@ -723,6 +723,21 @@ test('uninstall or manual replacement invalidates a downloading worker, includin
   }
 });
 
+test('legacy migration skips linked profiles and preserves an existing destination', {skip:process.platform==='win32'},async()=>{
+  const fixture=sandbox();
+  try{
+    const legacy=join(fixture.paths.root,'antigravity','plugin_data','agy-powertools');
+    const external=join(fixture.root,'external.json');
+    atomicJson(external,{accounts:[]});
+    atomicJson(join(legacy,'settings.json'),{language:'en'});
+    symlinkSync(external,join(legacy,'accounts.json'));
+    atomicJson(join(fixture.paths.data,'settings.json'),{language:'zh-CN'});
+    await installPlugin({home:fixture.home,bundle:original,stop});
+    assert.equal(existsSync(join(fixture.paths.data,'accounts.json')),false);
+    assert.equal(JSON.parse(readFileSync(join(fixture.paths.data,'settings.json'))).language,'zh-CN');
+  }finally{fixture.clean();}
+});
+
 test('failed takeover restores the legacy registration and only removes its own unchanged copies',async()=>{
   const s=sandbox();
   try{
