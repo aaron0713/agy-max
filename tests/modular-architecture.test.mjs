@@ -358,10 +358,12 @@ test('developer directories load only when mounted explicitly and are never dele
     const conventional = join(s.home, '.gemini', 'config', 'plugins', 'agy-optics');
     mkdirSync(conventional, { recursive: true });
     writeFileSync(join(conventional, 'module.json'), JSON.stringify({ id: 'optics', version: '9.9.9', coreApi: 4 }));
-    const registry = makeRegistry(s);
+    const events = [];
+    const registry = makeRegistry(s, { onModulesChanged: evt => { events.push(evt); } });
     assert.equal(registry.isActive('optics'), false, 'no implicit dev mount');
     await assert.rejects(registry.mountDev('optics', 'relative/dir'), /绝对路径/);
     await assert.rejects(registry.mountDev('i18n', conventional), /不是 i18n/);
+    await assert.rejects(registry.unmountDev('../escape'), /无效的插件标识/);
     await registry.mountDev('optics', conventional);
     const mod = registry.listModules().find(m => m.id === 'optics');
     assert.equal(mod.source, 'dev-local');
@@ -370,6 +372,7 @@ test('developer directories load only when mounted explicitly and are never dele
     await registry.unmountDev('optics');
     assert.equal(registry.isActive('optics'), false);
     assert.equal(existsSync(join(conventional, 'module.json')), true);
+    assert.deepEqual(events.at(-1), { action: 'unmountDev', id: 'optics', activeIds: [] });
   } finally {
     s.clean();
   }
@@ -459,7 +462,7 @@ test('window scripts follow each plugin\'s declared slot, and one broken plugin 
   }
 });
 
-test('ModulesCenter UI renders active/inactive cards, dev-local badges, and hides uninstalled settings sections', () => {
+test('ModulesCenter UI renders active/inactive cards, dev-local badges, and hides uninstalled settings sections', async () => {
   const panelsSrc = readFileSync(join(REPO_ROOT, 'lib', 'native-panels.js'), 'utf8');
   const prismPanelsSrc = readFileSync(join(REPO_ROOT, 'lib', 'prism-panels.js'), 'utf8');
   let stateSlots = [];
@@ -519,6 +522,8 @@ test('ModulesCenter UI renders active/inactive cards, dev-local badges, and hide
   ] });
   ctx.__agyModuleBus.registerSettingsGroup('optics', { id: 'settings', groups: [{ id: 'main', label: 'Themes', render: (kit, c) => c.h('div', { 'data-testid': 'agy-theme-aurora' }) }] });
 
+  const unmountedDev = [];
+  let closedSelection = null;
   const panels = ctx.__agyPanels({
     t: s => s,
     version: '1.4.1',
@@ -528,6 +533,10 @@ test('ModulesCenter UI renders active/inactive cards, dev-local badges, and hide
     hasModule: id => activeSet.has(id),
     modules: () => mockCatalog,
     loadModules: async () => mockCatalog,
+    unmountDevModule: async id => {
+      unmountedDev.push(id);
+      return { ok: true, modules: mockCatalog.map(m => m.id === id ? { ...m, active: false, source: 'none', localPath: '' } : m) };
+    },
     settingsError: () => '',
     state: () => null,
     dashboard: () => null,
@@ -542,15 +551,32 @@ test('ModulesCenter UI renders active/inactive cards, dev-local badges, and hide
     if (typeof node.type === 'function') return renderTree(node.type({ ...(node.props || {}), children: node.children }));
     return [node.props?.['data-testid'] || '', ...(node.children || []).map(renderTree)].join(' ');
   }
+  function findNodes(node, pred, out = []) {
+    if (node == null || typeof node !== 'object') return out;
+    if (Array.isArray(node)) { for (const c of node) findNodes(c, pred, out); return out; }
+    if (typeof node.type === 'function') return findNodes(node.type({ ...(node.props || {}), children: node.children }), pred, out);
+    if (pred(node)) out.push(node);
+    for (const c of node.children || []) findNodes(c, pred, out);
+    return out;
+  }
 
   hookIdx = 0; stateSlots = [];
-  const modHtml = renderTree(h(panels.ModulesCenter));
+  const modEl = h(panels.ModulesCenter, { selectedId: 'ssh-remote', onSelectModule: id => { closedSelection = id; } });
+  const modHtml = renderTree(modEl);
   assert.ok(modHtml.includes(`telemetry v${PKG_VERSION}`));
   assert.ok(!modHtml.includes('optics v'));
   assert.ok(modHtml.includes('agy-module-card-optics'));
   assert.ok(modHtml.includes('agy-module-install-optics'));
   assert.ok(modHtml.includes('未加载 (已保留配置)'));
   assert.ok(modHtml.includes('agy-module-dev-ssh-remote'));
+  assert.ok(modHtml.includes('agy-module-unmount-dev-ssh-remote'));
+  hookIdx = 0; stateSlots = [];
+  const unmountBtn = findNodes(modEl, n => n.props?.['data-testid'] === 'agy-module-unmount-dev-ssh-remote')[0];
+  assert.ok(unmountBtn?.props?.onClick, 'dev-local module row should expose Exit Dev button');
+  unmountBtn.props.onClick({ stopPropagation() {} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(unmountedDev, ['ssh-remote']);
+  assert.equal(closedSelection, '');
 
   // Default Settings renders full-width Module Bento Grid with zero mixed left-category sidebar and no open drawer
   hookIdx = 0; stateSlots = [];
