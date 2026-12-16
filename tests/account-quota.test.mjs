@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mergeQuotaGroupsByWindow } from '../lib/account-helpers.mjs';
+
+test('mergeQuotaGroupsByWindow ignores expired live 5h signals while preserving valid same-cycle quota', () => {
+  const now = 1_700_000_000_000;
+  const bucket = (id, window, fraction, resetTimeMs, extra = {}) => ({ bucketId: id, window, remainingFraction: fraction, resetTimeMs, ...extra });
+  const baseGroups = [{
+    key: 'gemini',
+    displayName: 'Gemini Models',
+    buckets: [
+      bucket('gemini-5h', '5h', 0.8, now + 3600_000, { remaining: { case: 'remainingFraction', value: 0.8 } }),
+      bucket('gemini-weekly', 'weekly', 0.6, now + 86400_000),
+      bucket('gemini-extra-5h', '5h', 0.1, now + 7200_000, { disabled: true })
+    ]
+  }];
+  const liveGroups = [{
+    key: 'gemini',
+    displayName: 'gemini',
+    buckets: [
+      bucket('gemini-5h-live', '5h', 0.1, now - 3600_000),
+      bucket('gemini-weekly-live', 'weekly', 0.05, now + 86400_000)
+    ]
+  }];
+
+  assert.equal(mergeQuotaGroupsByWindow(baseGroups, liveGroups, now), baseGroups, 'expired live buckets do not rewrite the base');
+  const withoutTimestamps = [{ key: 'gemini', buckets: [bucket('gemini-5h-live', '5h', 0.7, null), bucket('gemini-5h-other', '5h', 0.75, null)] }];
+  assert.equal(mergeQuotaGroupsByWindow(baseGroups, withoutTimestamps, now)[0].buckets[0].remainingFraction, 0.7, 'multiple untimed live values keep the lowest score');
+  const current = [{
+    key: 'gemini',
+    displayName: 'gemini',
+    buckets: [
+      bucket('gemini-5h-live', '5h', 0.1, now - 3600_000),
+      bucket('gemini-5h-current', '5h', 0.7, now + 3600_000)
+    ]
+  }];
+  const merged = mergeQuotaGroupsByWindow(baseGroups, current, now);
+  assert.equal(merged[0].buckets[0].remainingFraction, 0.7, 'valid live bucket still overlays the current cycle');
+  assert.equal(merged[0].buckets[0].remaining.value, 0.7, 'protobuf-style fraction stays in sync');
+  assert.equal(merged[0].buckets[1].remainingFraction, 0.6, 'weekly bucket stays untouched');
+  assert.equal(merged[0].buckets[2].remainingFraction, 0.1, 'disabled bucket stays untouched');
+  const expiredBase = [{ key: 'gemini', buckets: [{ ...baseGroups[0].buckets[0], resetTimeMs: now - 1, resetTime: { seconds: (now - 1000) / 1000 } }] }];
+  const renewed = mergeQuotaGroupsByWindow(expiredBase, current, now)[0].buckets[0];
+  assert.equal(renewed.remainingFraction, 0.7);
+  assert.equal(renewed.resetTimeMs, now + 3600_000);
+  assert.equal(renewed.resetTime, undefined, 'do not leave a stale protobuf time on a new window');
+
+  const staleLive = [{ key: 'gemini', buckets: [bucket('gemini-5h-live', '5h', 0.3, now + 1800_000)] }];
+  const unchanged = mergeQuotaGroupsByWindow(baseGroups, staleLive, now);
+  assert.equal(unchanged[0].buckets[0], baseGroups[0].buckets[0], 'a different live cycle leaves the current bucket untouched');
+  assert.equal(unchanged[0].buckets[0].remainingFraction, 0.8, 'a different live cycle cannot lower the current-cycle quota');
+  assert.equal(unchanged[0].buckets[0].resetTimeMs, now + 3600_000, 'a different live cycle cannot replace the current reset timestamp');
+  const protobufBase = [{ key: 'gemini', buckets: [{ ...baseGroups[0].buckets[0], resetTimeMs: null, resetTime: { seconds: Math.floor((now + 3600_000) / 1000), nanos: 0 } }] }];
+  const protobufUnchanged = mergeQuotaGroupsByWindow(protobufBase, staleLive, now);
+  assert.equal(protobufUnchanged[0].buckets[0], protobufBase[0].buckets[0], 'protobuf reset timestamps also identify the current cycle');
+  assert.equal(protobufUnchanged[0].buckets[0].remainingFraction, 0.8, 'a stale protobuf reset cannot replace current-cycle quota');
+  assert.deepEqual(mergeQuotaGroupsByWindow([], liveGroups, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-weekly-live'], 'expired 5h data is removed while valid weekly data is preserved');
+  assert.deepEqual(mergeQuotaGroupsByWindow([], current, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-5h-current'], 'expired-only buckets are removed when live data becomes the initial base');
+});

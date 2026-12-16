@@ -28,7 +28,7 @@
   </p>
 </div>
 
-v1.6.0 将插件接口升级至 **Plugin API 4**（核心彻底插件无关，全部 11 款插件升级至 `v3.0.0` 签名包并自动后台换装），新增核心内置顶栏「手机连接」页签，并将原「设置」重构为支持在线搜索与一键安装的「插件市场」。[完整 v1.6.0 发布说明](docs/releases/v1.6.0.md#中文)
+v1.6.0 将插件接口升级至 **Plugin API 4**（已安装插件在后台换装兼容的签名包），新增核心内置顶栏「手机连接」页签，并将原「设置」重构为支持在线搜索与一键安装的「插件市场」。[完整 v1.6.0 发布说明](docs/releases/v1.6.0.md#中文)
 
 Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
 
@@ -59,7 +59,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 | --- | --- | --- |
 | **[WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** | **核心底座衍生**：本机 CDP 零侵入调试挂载、本地 SQLite/JSONL 会话遥测与 53 周看板、多语言汉化底座、会话分支与原位编辑、系统凭据库多账号切换、免 TUN 独立代理及 WSL2 桥接 | MIT License（安装 `agy-max` 时自动停用旧版并无损继承原有设置与账号） |
 | **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** | **交互与光学规格借鉴**：深浅光学配色体系、场景一键预设、水波试管上下文指示器、推理档位滑杆、长代码折叠、行内步骤 Diff、会话文件夹与桌宠理念 | 基于公开功能规格独立净室重实现（详见 [docs/PRISM_COMPATIBILITY.md](docs/PRISM_COMPATIBILITY.md)） |
-| **[INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)** | **默认内置加速套件**：内置打包 `batch_search`、`apply_edits`、`quick_outline`、`read_slices`、`run_checks` 与 `SessionStart` 启动快照，大幅减少 Agent 工具往返轮次与 Token 消耗 | MIT License（安装「agy-fast 托管版」插件后部署，可在设置里随时一键关闭） |
+| **[INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)** | **可选加速插件**：内置打包 `batch_search`、`apply_edits`、`quick_outline`、`read_slices`、`run_checks` 与 `SessionStart` 启动快照，大幅减少 Agent 工具往返轮次与 Token 消耗 | MIT License（安装「agy-fast 托管版」插件后部署，可在设置里随时一键关闭） |
 | **[imhanjie/agy-theme-pure](https://github.com/imhanjie/agy-theme-pure)** | **原生质感与细节借鉴**：CDP `Fetch` `/main.js` 内存微补丁与系统右键菜单白名单汉化、`Codex` / `Claude Code` `light-dark()` 双模配色与字体平滑、`contextWindowUsage.tokenGroups` 分项账单、12 秒纯冷启动礼貌重开、官方设置入口及 SQLite WAL `immutable=1` 只读兜底 | MIT License |
 | **[baocode-dev/baocode](https://github.com/baocode-dev/baocode)** | **对话交互设计借鉴**：`/btw` 侧边对话子会话树（子对话缩进挂在主对话下方）、输入框行内图片胶囊（带编号、悬停预览、图号与模型对照）等多处对话交互 | GPL-3.0（只参考交互设计，在 Antigravity 客户端内独立实现） |
 
@@ -77,7 +77,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
   <tr><th>新增 SSH 服务器</th><th>浏览远端文件</th></tr>
   <tr><td><img src="docs/images/add-server.png" alt="新增 SSH 服务器" width="100%" /><p>填写地址、端口和用户，选择登录方式。需要经过跳板机时可在同一张表单里指定。</p></td><td><img src="docs/images/remote-tree.png" alt="浏览远端文件" width="100%" /><p>在 SSH 窗口的文件结构中展开项目目录。已展开的目录在面板可见时自动刷新。</p></td></tr>
   <tr><th>预览远端源码</th><th>模块设置</th></tr>
-  <tr><td><img src="docs/images/remote-preview.png" alt="预览远端源码" width="100%" /><p>点文件即可预览，工具栏支持编辑、附加到对话和下载。</p></td><td><img src="docs/images/module-settings.png" alt="模块设置" width="100%" /><p>六个模块默认启用。点模块卡片查看设置，主题和独立代理可以另外安装。</p></td></tr>
+  <tr><td><img src="docs/images/remote-preview.png" alt="预览远端源码" width="100%" /><p>点文件即可预览，工具栏支持编辑、附加到对话和下载。</p></td><td><img src="docs/images/module-settings.png" alt="模块设置" width="100%" /><p>在插件市场选装所需功能，点击已安装的插件即可查看设置。</p></td></tr>
   <tr><th>主题图库</th><th>对话后续建议</th></tr>
   <tr><td><img src="docs/images/theme-gallery.png" alt="主题图库" width="100%" /><p>可选原生外观、四款深浅主题或自定义壁纸。超宽屏默认显示整张照片。</p></td><td><img src="docs/images/reply-suggestions.png" alt="对话后续建议" width="100%" /><p>点一下建议会把文字放进草稿。其余建议继续显示，可以编辑后再发送。</p></td></tr>
 </table>
@@ -87,7 +87,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 
 ## 主要功能
 
-默认安装 6 个模块。主题模块可在 **Antigravity Max → 设置** 页按需安装或卸载。
+首次安装只启用核心。插件市场提供 5 款推荐插件，也可以逐个选装。
 
 ### 通用底座
 
@@ -97,7 +97,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 - **`agy-fast` 托管版（可选插件）**：安装「agy-fast 托管版」插件后自动部署并启用 `agy-fast`（并发批量搜索、符号大纲、多文件原子修改与启动快照），可在设置里一键关闭，保留自定义 `*.local.md` 规则；卸载这个插件只撤掉托管的副本，你自己装的 `agy-fast` 不受影响。
 - **应用内一键更新**：「设置 -> 版本更新」里检查更新、阅读发布说明并一键自动更新（GitHub API 限流时自动回退 Release Atom 源），安装包经 SHA-256 校验，启动失败自动回滚旧版。
 
-### 默认模块
+### 推荐组合
 
 - **统计与额度：上下文、双环额度、速度折线与本地用量看板**：输入框紧邻模型选择器内联显示 Codex 风格 5h / 周限额圆环（支持双环模式）与水波纹额度浮窗，下方实时显示上下文窗口占用（缓存复用、压缩次数、Orchestrator 分模型进度）与生成速度（纯生成阶段 `tok/s`、近 14 次请求速度折线图、首字延迟、模型/工具耗时和参考费用，支持中文「万 / 亿」单位与人民币 `¥` 实时汇率换算，并计入 `CHECKPOINT` 压缩用量）；缓存热度胶囊按每个模型的实际命中记录估算缓存还能保持多久，开启自动保温（默认关闭）后会在到期前为最近活跃的空闲会话续命，并可趁热执行 `/compact`；右侧概览支持解析原生 `update_steps` 任务清单；在 **插件 -> Antigravity Max** 打开完整看板，提供 53 周热力图、请求记录、短间隔掉缓存标红、报错复制与配额估算。
 - **统计与额度：卡住提示、低额度提醒与自动压缩**：任务运行中超过设定时长（默认 5 分钟）没有新步骤时，输入框下方亮起提示，可查看最后一步、最后一次报错并复制诊断；任一额度池低于设定比例时每个周期提醒一次；概览按项目统计花费（子代理计入所属项目）；会话报错时用中文说明问题类别和处理办法；可设「自动压缩阈值」，上下文达到后在回复结束时自动执行原生 `/compact`（默认关闭）。
@@ -107,10 +107,10 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 - **工作区与会话导航：「诊断」页签**：Max 面板的「诊断」页签列出磁盘上还在但侧栏没显示的会话（可打开或复制为 Markdown）；逐个检查 MCP 服务的配置错误、启动命令和加载状态，并可直接启用或停用；客户端升级守护每天给会话索引留快照，Antigravity 升级后报告缺失的会话。
 - **多语言与市场汉化**：覆盖侧栏、常用菜单、系统右键菜单、斜杠命令说明、权限弹窗、模型说明、设置页与 Swarm 面板的简/繁/粤/英/日/韩六语界面，插件市场英文介绍自动翻译并本地缓存，不改动聊天正文与代码块。
 - **内存加速与守护**：输入框下方状态栏里的胶囊显示 Antigravity 各进程的实际内存占用，点它打开 **内存优化** 页。页里「一键加速」可对所有已连接调试目标回收不再使用的 JavaScript 对象并清理确认无主的残留进程，不触碰闲置数据库 WAL、不产生伴生进程自增开销，也不打断正在运行的任务。该页还列出占用最高的进程；语言服务（`language_server`）膨胀时可用「深度回血」平滑重启，执行前会等所有会话和后台任务空闲，并有 10 分钟冷却。
+
+### 其他可选插件
+
 - **顶栏服务器标签页**：窗口最上方的服务器栏列出本机和各台 SSH 服务器，点一下切到对应的原生远端窗口，位置和大小保持不变；关闭标签后远端服务继续运行。点击 **+ SSH** 选择 `~/.ssh/config` 里的主机，或粘贴一条 `ssh` 命令连接并固定；命令里带的密码只用一次来安装公钥，不会保存；第一次连某台服务器时会先显示它的指纹，你确认后才发送密码。服务器连不上 Google 时（常见于国内云主机），通过 SSH 隧道借本机网络，期间需保持本机在线。支持的 Linux 主机缺少 Node.js 22.13+ 时会装一份用户专用的，并把 Max 和设置同步过去。远端登录的账号或版本与本机不一致时，标签上会分别提示账号不同、「Max 可升级」或「服务可升级」，仅远端 Max 落后时可免重启远端服务直接热更新。
-
-### 可选模块（默认不安装）
-
 - **主题：高定主题与自定义高清壁纸**：内置极光琉璃、黑金暮影、神奈川浪、苍松雾林 4 套深浅双模高定主题（含顶栏双色漫射天光、磨砂提问气泡、内凹代码块与微光悬浮输入框），并支持本地上传高清图片（PNG / JPG / WebP）离线保存、自动吸取画面光影主色，以及自由调节壁纸显影度与背景柔焦度（详见 [docs/PRISM_COMPATIBILITY.md](docs/PRISM_COMPATIBILITY.md)）。
 - **更牛逼的消耗量**：在「概览」页的请求数、累计 Token、费用 3 张卡片上实时滚动数字：流式生成时按估算跳动、费用显示到小数点后第 3～5 位，请求结束后按单笔实际用量校准；同一台电脑上的后台会话和子智能体亚秒入账（SSH 远端窗口沿用原有轮询）。结算时有粒子与 COMBO 连击动效；系统开启「减少动态效果」或省电样式时自动暂停动效，并在设置里提示和提供一键关闭省电样式（PR #137、#138，感谢 @ZhuAndiliba）。
 
@@ -138,7 +138,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 请帮我把 Antigravity Max 升级到最新版（https://github.com/wangbingnan136/agy-max）：从 Releases 下载最新版 ZIP 并解压，先阅读仓库里的 docs/INSTALL_AGENT.md，然后用统一安装脚本直接覆盖安装。千万不要先卸载。保留现有聊天记录、设置、已有账号记录和已选模块，不要强关当前窗口。装完核对已安装版本和 Release 最新版本号一致，再提醒我完全退出并重启 Antigravity。
 ```
 
-**直接覆盖安装，千万不要先卸载。** 先卸载会删掉个人设置，新版就认不出你是老用户，之前用过的主题或代理模块不会自动装回。升级这一次之后，后续版本都能在应用内一键更新。
+**直接覆盖安装，千万不要先卸载。** 先卸载会删掉个人设置，新版就认不出你是老用户，之前用过的主题等可选插件不会自动装回。升级这一次之后，后续版本都能在应用内一键更新。
 
 ### 方式二：命令行安装
 
@@ -154,7 +154,7 @@ sh ./install.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-覆盖安装会保留已有设置，不会强制关闭客户端。完成当前任务后重启 Antigravity，打开右侧辅助侧栏，在 **插件** 里选择 **Antigravity Max** 即可使用。首次安装默认启用 6 个模块，主题和代理可到 **设置** 页模块列表按需安装。
+覆盖安装会保留已有设置，不会强制关闭客户端。完成当前任务后重启 Antigravity，打开右侧辅助侧栏，在 **插件** 里选择 **Antigravity Max** 即可使用。首次安装只启用核心，打开 **插件市场** 即可选装所需功能。
 
 ### 更新与卸载
 

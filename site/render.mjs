@@ -1,3 +1,5 @@
+import { pluginCompatibilityError, isValidModuleId } from '../packages/core/catalog.mjs';
+import { compareVersions } from '../lib/updates.mjs';
 import {
   LICENSE_URL,
   NOTICE_URL,
@@ -155,7 +157,14 @@ function renderBentoVisual(id, v) {
 
 // `plugins` are entries of the plugin repository's signed catalog.json; several builds of one plugin collapse to one card.
 export function renderPage({ locale, version, assetPrefix, plugins = [] }) {
-  const pluginCards = [...new Map((Array.isArray(plugins) ? plugins : []).filter(p => p && typeof p.id === 'string').map(p => [p.id, p])).values()]
+  const compatible = new Map();
+  for (const plugin of Array.isArray(plugins) ? plugins : []) {
+    if (!isValidModuleId(plugin?.id) || pluginCompatibilityError(plugin, version) ||
+        compareVersions(plugin.version, plugin.version) !== 0) continue;
+    const previous = compatible.get(plugin.id);
+    if (!previous || compareVersions(plugin.version, previous.version) > 0) compatible.set(plugin.id, plugin);
+  }
+  const pluginCards = [...compatible.values()]
     .sort((a, b) => (a.order ?? 100) - (b.order ?? 100) || a.id.localeCompare(b.id));
   const c = SITE_CONTENT[locale];
   const logoSrc = `${assetPrefix}assets/logo.svg`;
@@ -286,7 +295,12 @@ export function renderPage({ locale, version, assetPrefix, plugins = [] }) {
             .join('')}
         </div>
       </div>`;
-  const modulesHtml =
+  const recommended = pluginCards.filter(m => m.defaultInstalled ?? m.recommended).length;
+  const catalogSummary = pluginCards.length
+    ? (isZh ? `当前核心兼容 ${pluginCards.length} 款插件，其中 ${recommended} 款列入推荐组合。`
+      : `This core supports ${pluginCards.length} plugins. The recommended set includes ${recommended}.`)
+    : '';
+  const modulesHtml = !pluginCards.length ? '' :
     moduleGroupHtml(true, c.modules.defaultTitle, c.modules.defaultBadge) +
     moduleGroupHtml(false, c.modules.optionalTitle, c.modules.optionalBadge);
   const modulePointsHtml = c.modules.points.map(point => `<li class="chip">${esc(point)}</li>`).join('');
@@ -657,7 +671,7 @@ export function renderPage({ locale, version, assetPrefix, plugins = [] }) {
       <div class="container">
         <div class="section-head">
           <h2>${esc(c.modules.heading)}</h2>
-          <p>${esc(c.modules.subheading)}</p>
+          <p>${esc([c.modules.subheading, catalogSummary].filter(Boolean).join(isZh ? '' : ' '))}</p>
         </div>
         ${modulesHtml}
         <ul class="module-points">${modulePointsHtml}</ul>

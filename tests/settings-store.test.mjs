@@ -3,9 +3,26 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createAccountsStore } from '../lib/accounts.mjs';
 import { DEFAULT_SETTINGS, createSettingsStore, currentDefaults, exportSanitizedSettings, importSanitizedSettings, portableSettingKeys, registerPluginSettings } from '../lib/settings.mjs';
 
 const raw = dir => JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
+
+test('renaming a valid account never drops a damaged account from the saved index', context => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-account-index-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const store = createAccountsStore(dir, { vault: { supported: false }, appStoragePath: '' });
+  const file = join(dir, 'accounts.json');
+  const first = { id: 'first', email: 'first@example.test' };
+  for (const damaged of [null, { id: 'saved', email: null, hasCredential: true }, { email: 'saved@example.test' }]) {
+    const original = JSON.stringify({ activeId: 'first', accounts: [first, damaged] });
+    writeFileSync(file, original);
+    assert.throws(() => store.renameAccount('first', 'renamed'), /账号索引/);
+    assert.equal(readFileSync(file, 'utf8'), original);
+  }
+  writeFileSync(file, JSON.stringify({ accounts: [first] }));
+  assert.equal(store.renameAccount('first', 'renamed').account.alias, 'renamed');
+});
 
 test('the core defines only its own settings and keeps keys of plugins that are not loaded', () => {
   assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), ['accountQuotaWindow', 'accountSwitcher', 'accountViewMode', 'coldStartReopen', 'enabled', 'multiAccount', 'translateSessionTitles']);
@@ -87,4 +104,41 @@ test('exports drop secret-named fields and credentials inside URLs from any extr
   assert.equal('apiKey' in bundle, false);
   assert.deepEqual(bundle.nested, { token: {}, proxyUrl: 'socks5://[::1]:1080', link: 'https://x.test/a@b', note: 'keep' });
   assert.equal(JSON.stringify(bundle).includes('pw@'), false);
+});
+
+test('saving a setting uses one valid snapshot and never replaces unreadable preferences', async t => {
+  const fs = (await import('node:fs')).default;
+  const { syncBuiltinESMExports } = await import('node:module');
+  const dir = mkdtempSync(join(tmpdir(), 'agy-read-failure-'));
+  t.after(() => rmSync(dir, { recursive:true, force:true }));
+  const path = join(dir, 'settings.json');
+  const store = createSettingsStore(dir);
+  const initial = { coldStartReopen:false, accountQuotaWindow:'weekly', inactiveSetting:45 };
+  writeFileSync(path, JSON.stringify(initial));
+  const original = fs.readFileSync;
+  let attempts = 0;
+  try {
+    fs.readFileSync = (file, ...args) => {
+      if (file === path && ++attempts === 1) throw Object.assign(Error('busy'), { code:'EBUSY' });
+      return original(file, ...args);
+    };
+    syncBuiltinESMExports();
+    store.set({enabled:false});
+    assert.equal(attempts, 2);
+    const saved = JSON.parse(original(path, 'utf8'));
+    assert.deepEqual(saved, { ...DEFAULT_SETTINGS, ...initial, enabled:false });
+    fs.readFileSync = (file, ...args) => {
+      if (file === path) throw Object.assign(Error('busy'), { code:'EBUSY' });
+      return original(file,...args);
+    };
+    syncBuiltinESMExports();
+    assert.throws(() => store.set({enabled:true}), /busy/);
+    assert.deepEqual(JSON.parse(original(path,'utf8')),saved);
+  } finally {
+    fs.readFileSync = original;
+    syncBuiltinESMExports();
+  }
+  writeFileSync(path,'{broken');
+  assert.throws(() => store.set({ enabled:true }));
+  assert.equal(readFileSync(path,'utf8'),'{broken');
 });

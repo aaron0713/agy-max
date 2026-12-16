@@ -1,14 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, mkdirSync, rmSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdtempSync, mkdirSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
 import vm from 'node:vm';
 import { DatabaseSync } from 'node:sqlite';
 import { writeSystemClipboard } from '../lib/native-host.mjs';
-import { MAX_TRANSCRIPT_BYTES, parseSessionData, formatConversationMarkdown } from '../lib/session-parser.mjs';
+import { exportTranscript, listRecentConversations, MAX_TRANSCRIPT_BYTES, parseSessionData, formatConversationMarkdown } from '../lib/session-parser.mjs';
 
 
 const varint = value => {
@@ -287,6 +287,91 @@ test('parseSessionData degrades cleanly when transcript.jsonl exceeds MAX_TRANSC
     const parsed = parseSessionData('huge-tx', { includeSessions: false, appDataDir: root });
     assert.equal(parsed._degraded, true);
     assert.deepEqual(parsed.turns, []);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an oversize transcript reports a clear limit error and never yields empty exports', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-oversize-tx-'));
+  try {
+    const logs = join(root, 'brain', 'oversize', '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    const txPath = join(logs, 'transcript.jsonl');
+    writeFileSync(txPath, JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'first' }) + '\n');
+    // Seed the warm cache with healthy content, then push the file past the limit.
+    assert.equal(parseSessionData('oversize', { includeSessions: false, appDataDir: root }).turns[0]?.prompt, 'first');
+    truncateSync(txPath, MAX_TRANSCRIPT_BYTES + 1);
+
+    const warm = parseSessionData('oversize', { includeSessions: false, appDataDir: root });
+    assert.equal(warm._degraded, true);
+    assert.match(warm._degradedReason ?? '', /上限|limit/i);
+    assert.deepEqual(warm.turns, [], 'do not substitute a stale snapshot for the oversized log');
+    const cold = parseSessionData('oversize', { includeSessions: false, appDataDir: root, cache: false });
+    assert.equal(cold._degraded, true);
+    assert.deepEqual(cold.turns, []);
+
+    assert.throws(() => exportTranscript('oversize', 1, { appDataDir: root }), /上限|limit/i);
+    assert.throws(() => formatConversationMarkdown('oversize', { appDataDir: root }), /上限|limit/i);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('oversize auxiliary telemetry never blocks main transcript updates or marks the session degraded', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-oversize-telemetry-'));
+  try {
+    const logs = join(root, 'brain', 'hooks', '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    const txPath = join(logs, 'transcript.jsonl');
+    const step = (index, content) => JSON.stringify({ type: 'USER_INPUT', step_index: index, content, created_at: '2026-12-15T01:00:00Z' }) + '\n';
+    writeFileSync(txPath, step(0, 'first'));
+    assert.deepEqual(parseSessionData('hooks', { includeSessions: false, appDataDir: root }).turns.map(t => t.prompt), ['first']);
+
+    writeFileSync(join(logs, 'max-telemetry.jsonl'), '');
+    truncateSync(join(logs, 'max-telemetry.jsonl'), MAX_TRANSCRIPT_BYTES + 1);
+    appendFileSync(txPath, step(2, 'second'));
+    const warm = parseSessionData('hooks', { includeSessions: false, appDataDir: root });
+    assert.equal(warm._degraded, undefined);
+    assert.deepEqual(warm.turns.map(t => t.prompt), ['first', 'second']);
+    const cold = parseSessionData('hooks', { includeSessions: false, appDataDir: root, cache: false });
+    assert.equal(cold._degraded, undefined);
+    assert.deepEqual(cold.turns.map(t => t.prompt), ['first', 'second']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('recent titles follow the active first turn even when its replacement is beyond the first chunk', context => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-edited-title-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const logs = join(root, 'brain', 'edited', '.system_generated', 'logs');
+  mkdirSync(logs, { recursive: true });
+  const file = join(logs, 'transcript.jsonl');
+  const first = { step_index: 0, type: 'USER_INPUT', content: 'old title' };
+  const filler = { step_index: 1, type: 'GENERIC', content: '长'.repeat(100_000) };
+  writeFileSync(file, [first, filler].map(step => JSON.stringify(step)).join('\n') + '\n');
+  const title = () => listRecentConversations({ appDataDir: root })[0].title;
+  assert.equal(title(), 'old title');
+  const time = statSync(file).mtimeMs;
+  appendFileSync(file, JSON.stringify({ ...first, content: '修改后的首条消息\n继续' }));
+  utimesSync(file, time / 1000, time / 1000 + 1);
+  assert.equal(title(), '修改后的首条消息');
+});
+
+test('conversation titles come from the transcript head even when the file exceeds the read limit', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-oversize-title-'));
+  try {
+    const logs = join(root, 'brain', 'big-title', '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    const txPath = join(logs, 'transcript.jsonl');
+    writeFileSync(txPath, JSON.stringify({ step_index: 0, type: 'USER_INPUT', content: 'my visible title' }) + '\n');
+    truncateSync(txPath, MAX_TRANSCRIPT_BYTES + 1);
+    const recent = listRecentConversations({ appDataDir: root });
+    assert.equal(recent.length, 1);
+    assert.equal(recent[0].conversationId, 'big-title');
+    assert.equal(recent[0].title, 'my visible title');
+    assert.ok(statSync(txPath).size > MAX_TRANSCRIPT_BYTES);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

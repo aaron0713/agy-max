@@ -29,6 +29,25 @@ function writeConvDb(convDir, id, reqId, tsSec) {
   return dbPath;
 }
 
+const makeUsageGen = (reqId, thinkingTokens, retryErrors) => Buffer.concat([
+  bytes(1, Buffer.concat([
+    bytes(4, Buffer.concat([integer(2, 100), integer(3, 120), integer(9, thinkingTokens), integer(10, 120 - thinkingTokens)])),
+    bytes(19, 'Gemini 4 Neon'),
+    bytes(20, Buffer.concat([bytes(1, 'request_id'), bytes(2, reqId)])),
+    bytes(17, Buffer.concat(retryErrors.map(error => bytes(3, error))))
+  ])),
+  integer(2, 1)
+]);
+
+function writeUsageDb(convDir, id, reqId, thinkingTokens, retryErrors) {
+  const db = new DatabaseSync(join(convDir, `${id}.db`));
+  db.exec('CREATE TABLE IF NOT EXISTS gen_metadata(idx INTEGER PRIMARY KEY,data BLOB); CREATE TABLE IF NOT EXISTS steps(idx INTEGER PRIMARY KEY,metadata BLOB);');
+  db.prepare('INSERT OR REPLACE INTO gen_metadata VALUES (?,?)').run(0, makeUsageGen(reqId, thinkingTokens, retryErrors));
+  db.prepare('INSERT OR REPLACE INTO steps VALUES (?,?)').run(1, bytes(1, integer(1, 1735689600)));
+  db.close();
+  return join(convDir, `${id}.db`);
+}
+
 test('usageDashboard keeps the last good events when a .db is unreadable or the folder read fails transiently', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-no-rollback-'));
   const convDir = join(root, 'conversations');
@@ -157,4 +176,82 @@ test('usageDashboard merges sibling antigravity-cli conversations, deduplicates 
   } finally {
     rmSync(geminiRoot, { recursive: true, force: true });
   }
+});
+
+test('usageDashboard(force) refreshes thinking tokens and retry details that changed inside the same request', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-usage-refresh-'));
+  const convDir = join(root, 'conversations');
+  mkdirSync(convDir, { recursive: true });
+  try {
+    const dbPath = writeUsageDb(convDir, 'sample', 'req-sample', 10, ['retry-one']);
+    const before = usageDashboard(root, { force: true });
+    assert.equal(before.requests[0].thinkingTokens, 10);
+    assert.deepEqual(before.requests[0].retryErrors, ['retry-one']);
+
+    // Same request id and token totals, but thinking tokens and retry details changed.
+    writeUsageDb(convDir, 'sample', 'req-sample', 40, ['retry-two']);
+    const after = usageDashboard(root, { force: true });
+    assert.equal(after.requests[0].thinkingTokens, 40);
+    assert.deepEqual(after.requests[0].retryErrors, ['retry-two']);
+    assert.equal(after.totalErrors, 1);
+    assert.notEqual(after.dataStamp, before.dataStamp);
+    assert.ok(dbPath);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('usageDashboard keeps request rows without a provider id distinct across conversations, desktop and CLI', () => {
+  const geminiRoot = mkdtempSync(join(tmpdir(), 'agy-usage-noid-'));
+  const desktopDir = join(geminiRoot, 'antigravity');
+  const cliDir = join(geminiRoot, 'antigravity-cli');
+  const desktopConv = join(desktopDir, 'conversations');
+  const cliConv = join(cliDir, 'conversations');
+  mkdirSync(desktopConv, { recursive: true });
+  mkdirSync(cliConv, { recursive: true });
+  try {
+    writeUsageDb(desktopConv, 'noid-1', '', 4, []);
+    writeUsageDb(desktopConv, 'noid-2', '', 6, []);
+    writeUsageDb(cliConv, 'cli-noid', '', 8, []);
+
+    const merged = usageDashboard(desktopDir, { force: true });
+    assert.equal(merged.totalRequests, 3);
+    assert.deepEqual(new Set(merged.requests.map(r => r.conversationId)), new Set(['noid-1', 'noid-2', 'cli-noid']));
+    assert.equal(new Set(merged.requests.map(r => r.id)).size, 3);
+    writeUsageDb(cliConv, 'noid-1', '', 4, []);
+    const sameName = usageDashboard(desktopDir, { force: true });
+    assert.equal(sameName.totalRequests, 4);
+    assert.equal(new Set(sameName.requests.map(r => r.id)).size, 4);
+    // A real request id is still the dedupe key across desktop and CLI.
+    writeUsageDb(cliConv, 'cli-dup', 'shared-req', 2, []);
+    writeUsageDb(desktopConv, 'desk-dup', 'shared-req', 2, []);
+    const deduped = usageDashboard(desktopDir, { force: true });
+    assert.equal(deduped.totalRequests, 5);
+    assert.equal(deduped.requests.filter(r => r.id === 'shared-req').length, 1);
+  } finally {
+    rmSync(geminiRoot, { recursive: true, force: true });
+  }
+});
+
+test('a v2 cache written before scoped request IDs is rebuilt even for cold files',async t=>{
+  const { gzipSync,gunzipSync }=await import('node:zlib');
+  const { readFileSync }=await import('node:fs');
+  const { databaseStamp }=await import('../lib/database.mjs');
+  const root=mkdtempSync(join(tmpdir(),'agy-cache-scope-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const conv=join(root,'conversations'),cacheDir=join(root,'cache');
+  mkdirSync(conv);mkdirSync(cacheDir);
+  const entries={};
+  for(const id of ['one','two']){
+    const path=writeUsageDb(conv,id,'',10,[]);
+    const past=new Date(Date.now()-2*86400000);
+    utimesSync(path,past,past);
+    entries[id+'.db']={stamp:databaseStamp(path),events:[{id:'old-shared-id',retryErrors:[]}]};
+  }
+  const cache=join(cacheDir,'usage-events-index-v2.json.gz');
+  writeFileSync(cache,gzipSync(JSON.stringify({version:2,entries})));
+  const result=usageDashboard(root,{cacheDir});
+  assert.equal(result.totalRequests,2);
+  assert.ok(result.requests.every(r=>r.id!=='old-shared-id'));
+  assert.equal(JSON.parse(gunzipSync(readFileSync(cache))).idScope,'source-conversation');
 });

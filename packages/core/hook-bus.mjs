@@ -171,6 +171,20 @@ export function createHookBus() {
     }
     const list = cleanups.get(moduleId) || [];
     cleanups.delete(moduleId);
+    return runCleanups(moduleId, list);
+  }
+
+  // A replacement instance can be active under the same id. Detach only
+  // the failed records before awaiting, leaving new hooks and timers live.
+  function retryCleanup(moduleId) {
+    const records = cleanups.get(moduleId) || [];
+    const live = records.filter(record => !record.error);
+    if (live.length) cleanups.set(moduleId, live);
+    else cleanups.delete(moduleId);
+    return runCleanups(moduleId, records.filter(record => record.error));
+  }
+
+  async function runCleanups(moduleId, list) {
     const failed = [];
     for (const record of [...list].reverse()) {
       try {
@@ -217,6 +231,7 @@ export function createHookBus() {
     onUnload,
     scope,
     unload,
+    retryCleanup,
     pendingCleanups,
     clear,
     registeredModules

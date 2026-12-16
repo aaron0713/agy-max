@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Antigravity Max Logo" />
   <h1>Antigravity Max (<code>agy-max</code>)</h1>
   <p><strong>All-in-one flagship native workbench for Antigravity 2.0 — fully adapted for the latest Antigravity (2.35.1+)</strong></p>
-  <p>Lightweight core + separate plugin repository (11 plugins, install only what you use) / Optional managed <code>agy-fast</code> accelerator / Native Side Panel File Tree / Codex-style workflow suite &amp; PowerSlider / Dual-ring quota &amp; 53-week dashboard / Multilingual UI / Optional: curated &amp; custom HD wallpaper themes and no-TUN proxy</p>
+  <p>Lightweight core + separate plugin repository (10 plugins, install only what you use) / Optional managed <code>agy-fast</code> accelerator / Native Side Panel File Tree / Codex-style workflow suite &amp; PowerSlider / Dual-ring quota &amp; 53-week dashboard / Multilingual UI / Optional: curated &amp; custom HD wallpaper themes and no-TUN proxy</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/wangbingnan136/agy-max/releases"><img src="https://img.shields.io/github/v/release/wangbingnan136/agy-max?label=Release&color=4f46e5" height="20" alt="Release" /></a>
@@ -28,7 +28,7 @@
   </p>
 </div>
 
-v1.6.0 moves to **Plugin API 4** (a fully plugin-agnostic core with all 11 signed plugins auto-upgrading to `v3.0.0`), adds a built-in top-bar **Mobile Link** tab, and redesigns **Settings** into an online-searchable **Plugin Marketplace**. [Full v1.6.0 release notes](docs/releases/v1.6.0.md#english)
+v1.6.0 moves to **Plugin API 4** (installed plugins upgrade to compatible signed builds), adds a built-in top-bar **Mobile Link** tab, and redesigns **Settings** into an online-searchable **Plugin Marketplace**. [Full v1.6.0 release notes](docs/releases/v1.6.0.md#english)
 
 Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, checkpoints and results persisted on Google Drive. Shutdown is manual by default. [Setup and runtime recovery guide (Chinese)](docs/colab-workspace.md).
 
@@ -47,7 +47,6 @@ A common question is whether installing this plugin could get a Google account b
 - **No API reverse proxy, relay, or account pooling**: `Antigravity Max` runs purely on your own machine to enhance the official desktop client UI and workflow. It never exports your Google session, tokens, or quota to expose an API, relay traffic to external tools, share accounts, or bypass rate limits.
 - **Official client communication stays untouched**: All model requests continue to go straight from the official Antigravity client to Google's official servers. The plugin does not tamper with authentication protocols or model transport headers.
 - **Data handling**: Usage statistics, full-text search and the file tree run locally; conversation content is never sent to third-party AI services.
-- **Standalone Proxy (No-TUN)**: Simply routes your local Antigravity client through your own local HTTP/SOCKS5 network proxy (just like a system proxy or Clash/Shadowrocket)—it is **not** an API reverse proxy.
 - **100% MIT open source**: Every line of code is auditable in this repository, and uninstalling restores the stock client cleanly.
 
 ---
@@ -60,7 +59,7 @@ A common question is whether installing this plugin could get a Google account b
 | --- | --- | --- |
 | **[WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)** | **Core foundation**: Local CDP attachment, read-only SQLite/JSONL session telemetry &amp; 53-week dashboard, multilingual base, session branching &amp; inline editing, OS-keyring multi-account switching, no-TUN proxy, and WSL2 bridge | MIT License (installing `agy-max` automatically pauses `agy-powertools` and migrates saved settings &amp; accounts) |
 | **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** | **Optical &amp; workbench inspiration**: Light/dark optical palettes, scene presets, liquid vial context indicator, reasoning effort slider, code-block folding, inline step diffs, chat folders, and mascot concepts | Clean-room MIT implementation inspired by public feature specs (see [docs/PRISM_COMPATIBILITY.md](docs/PRISM_COMPATIBILITY.md)) |
-| **[INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)** | **Built-in default accelerator**: Bundles `batch_search`, `apply_edits`, `quick_outline`, `read_slices`, `run_checks`, and `SessionStart` workspace snapshots to cut LLM round trips and token usage | MIT License (deployed by the Managed agy-fast plugin; toggle off anytime in Settings) |
+| **[INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)** | **Optional managed accelerator**: Bundles `batch_search`, `apply_edits`, `quick_outline`, `read_slices`, `run_checks`, and `SessionStart` workspace snapshots to cut LLM round trips and token usage | MIT License (deployed by the Managed agy-fast plugin; toggle off anytime in Settings) |
 | **[imhanjie/agy-theme-pure](https://github.com/imhanjie/agy-theme-pure)** | **Native polish &amp; runtime patterns**: CDP `Fetch` in-memory `/main.js` hook for OS context-menu i18n, `Codex` / `Claude Code` `light-dark()` palettes &amp; font smoothing, live `contextWindowUsage.tokenGroups` breakdown, 12s plain cold-start reopen guard, Korean (`ko`) catalog, native Settings portal, and SQLite WAL `immutable=1` fallback | MIT License |
 | **[baocode-dev/baocode](https://github.com/baocode-dev/baocode)** | **Chat interaction design reference**: the nested `/btw` side-chat tree (child chats indented under their parent), inline image chips in the composer (numbered, with hover preview and model index mapping), and other chat interactions | GPL-3.0 (design reference only; implemented independently inside the Antigravity client) |
 
@@ -78,7 +77,7 @@ Screens from the v1.4.7 components with sample hosts, files and usage data.
   <tr><th>Add an SSH server</th><th>Browse remote files</th></tr>
   <tr><td><img src="docs/images/en/add-server.png" alt="Add an SSH server" width="100%" /><p>Set the host, port, user, sign-in method and optional jump host in one form.</p></td><td><img src="docs/images/en/remote-tree.png" alt="Browse remote files" width="100%" /><p>Expand a project directory in the SSH window. Open folders refresh while the File Tree is visible.</p></td></tr>
   <tr><th>Preview remote source</th><th>Module settings</th></tr>
-  <tr><td><img src="docs/images/en/remote-preview.png" alt="Preview remote source" width="100%" /><p>Open a file to preview it. The toolbar offers editing, attaching it to a chat and downloading it.</p></td><td><img src="docs/images/en/module-settings.png" alt="Module settings" width="100%" /><p>Six modules start enabled. Select a card for its settings, or install Themes and the standalone proxy when needed.</p></td></tr>
+  <tr><td><img src="docs/images/en/remote-preview.png" alt="Preview remote source" width="100%" /><p>Open a file to preview it. The toolbar offers editing, attaching it to a chat and downloading it.</p></td><td><img src="docs/images/en/module-settings.png" alt="Module settings" width="100%" /><p>Choose plugins in the marketplace. Select an installed plugin to open its settings.</p></td></tr>
   <tr><th>Theme gallery</th><th>Follow-up suggestions</th></tr>
   <tr><td><img src="docs/images/en/theme-gallery.png" alt="Theme gallery" width="100%" /><p>Choose the native look, four light/dark palettes or a custom wallpaper. Auto fit keeps the entire photo visible on ultrawide screens.</p></td><td><img src="docs/images/en/reply-suggestions.png" alt="Follow-up suggestions" width="100%" /><p>Click a suggestion to fill the composer. Other choices stay visible while you edit the draft.</p></td></tr>
 </table>
@@ -88,17 +87,17 @@ Screens from the v1.4.7 components with sample hosts, files and usage data.
 
 ## Features
 
-Six modules are installed by default. The two optional modules are Themes and Standalone Proxy. Manage them under **Antigravity Max → Settings**.
+A fresh installation includes only the core. The Plugin Marketplace offers five recommended plugins and individual installation.
 
 ### Core
 
-- **Lightweight core + separate plugin repository (11 plugins)**: The core package no longer carries any plugin; plugins live in [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) and are released on their own. A fresh install has only the core; the Modules tab installs the recommended set (Telemetry, Chat Flow, Workspace Navigation, Localization, Memory Guard) in one click or plugins one by one. Each package's release signature is verified before install, each version runs from its own directory, and a version that fails to start rolls back. Offline, import a single plugin package or the full offline collection. Uninstalling stops the plugin before deleting its files and either keeps its settings (restored on reinstall) or purges them; unfinished cleanup is shown as pending and can be retried. After upgrading the core, installed plugins are switched to versions built for it automatically. Developer directories load only when mounted explicitly.
+- **Lightweight core + separate plugin repository (10 plugins)**: The core package no longer carries any plugin; plugins live in [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) and are released on their own. A fresh install has only the core; the Modules tab installs the recommended set (Telemetry, Chat Flow, Workspace Navigation, Localization, Memory Guard) in one click or plugins one by one. Each package's release signature is verified before install, each version runs from its own directory, and a version that fails to start rolls back. Offline, import a single plugin package or the full offline collection. Uninstalling stops the plugin before deleting its files and either keeps its settings (restored on reinstall) or purges them; unfinished cleanup is shown as pending and can be retried. After upgrading the core, installed plugins are switched to versions built for it automatically. Developer directories load only when mounted explicitly.
 - **Fully adapted for the latest Antigravity (`2.35.1+`, including the latest `2.40.0`)**: Seamlessly aligned with the newest client sidebar pinning internals, router transition lifecycle, and native `sidePanelV2` architecture with zero cold-start white-screen issues; includes Windows + WSL2 (NAT / Mirrored) compatibility support.
 - **Desktop Pet (optional plugin)**: A pixel puppy you can chat with anytime; it watches the progress of connected windows and alerts you outside the quiet hours you set. Its memory and notes stay in its own workspace and survive uninstalling the plugin.
 - **Managed `agy-fast` (optional plugin)**: Installing the Managed agy-fast plugin deploys and enables `agy-fast` (batched search, symbol outlines, atomic multi-file edits, concurrent checks, and startup snapshots); toggle it off anytime in Settings while keeping custom `*.local.md` rules. Uninstalling the plugin removes only the managed copy; your own `agy-fast` install is left alone.
 - **One-click in-app updates**: Check for updates, read the release notes, and auto-update from `Settings -> Updates` (falling back to the Releases Atom feed when the GitHub API rate-limits); packages are SHA-256 verified and roll back automatically if startup fails.
 
-### Default modules
+### Recommended plugins
 
 - **Telemetry & Quota: context, dual-ring quota, speed sparkline, and local usage dashboard**: Shows an inline Codex-style 5h / weekly quota ring (including a dual-ring mode) and wavy breakdown popover next to the model selector, plus a live context ring (cache reuse, compaction count, Orchestrator per-model bars) and speed dial (decode-phase `tok/s`, 14-request speed sparkline, TTFT, model/tool time, and estimated cost with compact token units and estimated costs in USD or CNY (with a daily USD/CNY exchange rate), and `CHECKPOINT` compaction token accounting) below the composer; a cache warmth pill estimates how long the cache of each model stays warm from its observed hits, and optional keep-alive (off by default) pings recently active idle conversations before the cache expires and can run `/compact` while it is still warm; parses native `update_steps` checklists in the right Overview panel; and opens a 53-week heatmap, per-request log, cache anomaly alerts, error copy, and quota estimates under **Plugins -> Antigravity Max**.
 - **Telemetry & Quota: stall hint, low-quota alerts, and auto-compact**: When a running task makes no new step for the set time (default 5 minutes), a composer hint shows the last step and last error with copyable diagnostics; any quota pool below your threshold alerts once per cycle; Overview breaks spend down by project (subagents roll up); chat errors come with a plain-language category and advice; an optional auto-compact threshold runs native `/compact` after the reply once context reaches it (off by default).
@@ -108,13 +107,12 @@ Six modules are installed by default. The two optional modules are Themes and St
 - **Workspace & Navigation: Diagnostics tab**: The Max Diagnostics tab lists chats that exist on disk but are missing from the sidebar (open or copy as Markdown), checks every MCP server for config errors, launch commands and load state with a per-server on/off switch, and runs a client update guard that snapshots the conversation index daily and reports missing chats after an Antigravity update.
 - **Localization & Marketplace i18n**: Localizes panels, common menus, system context menus, slash command descriptions, permission dialogs, model descriptions, settings, and Swarm iframes in six languages (Simplified Chinese, Traditional Chinese, Cantonese, English, Japanese and Korean), and translates English marketplace descriptions with a local cache, while leaving chat messages and code blocks untouched.
 - **Memory Booster & Guard**: An under-composer memory pill shows how much memory the Antigravity processes use and opens the **Memory** tab. One click collects unused JavaScript objects across all connected debug targets and removes verified orphan processes without touching idle SQLite WAL files, inflating sidecar RSS or interrupting running tasks. The **Memory** tab lists the largest processes; when the language server (`language_server`) grows too large, Deep Restart restarts it once every conversation and background task is idle, with a 10-minute cooldown.
+
+### Other optional plugins
+
 - **Top-Bar SSH Server Tabs**: The server bar at the top of the window lists the local machine and each SSH server. Click a tab to switch to that native remote window at the same position and size; closing a tab keeps its remote service running. Use **+ SSH** to pick a host from `~/.ssh/config`, or paste an `ssh` command to connect and pin it. A password in the pasted command is used once to install a public key and is never stored; on the first connection to a server its host key fingerprint is shown first, and the password is sent only after you confirm it. If a server cannot reach Google, it uses the desktop connection through an SSH tunnel, so keep the desktop online while it does. Supported Linux hosts without Node.js 22.13+ get a user-local copy, and Max and its settings are synced. Tab badges distinguish account mismatches, **Max update** (updatable in place without restarting the remote server) and **Server update**.
-
-### Optional modules (not installed by default)
-
 - **Themes: curated palettes &amp; custom HD wallpaper**: Four light/dark adaptive themes (`Aurora Glass`, `Vesper Gold`, `Kanagawa Wave`, `Everforest Mist`) with ambient horizon lighting, frosted message bubbles, recessed code blocks, and a glowing composer, plus local HD image upload (PNG / JPG / WebP) with automatic palette extraction, visibility, and backdrop blur sliders (see [docs/PRISM_COMPATIBILITY.md](docs/PRISM_COMPATIBILITY.md)).
 - **Live Burn Meter**: Live rolling numbers on the three Overview cards (requests, total tokens, cost). Values tick with streaming estimates while a reply is generating, cost shows 3 to 5 extra decimal places, and each request is settled against its real usage when it ends. Background chats and subagents on the same computer are counted within a second (SSH remote windows keep the existing polling). Settlements play particle and COMBO effects; when the OS asks for reduced motion or Eco styles are on, effects pause and Settings explains why, with a one-click way to turn Eco styles off (PR #137, #138, thanks @ZhuAndiliba).
-- **Standalone Proxy (No-TUN)**: Antigravity 2.39+ already reads the macOS/Windows system proxy automatically. Install on demand only for a per-app HTTP/SOCKS5 proxy without enabling the system proxy, Linux/older versions, connectivity testing, or optional `GODEBUG=http2client=0` to ease idle EOF disconnects.
 
 ---
 
@@ -156,7 +154,7 @@ sh ./install.sh
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Restart Antigravity once you finish your current task, open the right Side Panel, and pick **Antigravity Max** under **Plugins**. A fresh install starts with six modules. Install Themes or Proxy from the **Settings** module list when you need them.
+Restart Antigravity once you finish your current task, open the right Side Panel, and pick **Antigravity Max** under **Plugins**. A fresh install starts with the core alone. Choose additional features in the **Plugin Marketplace**.
 
 ### Updates and uninstall
 
