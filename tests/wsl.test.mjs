@@ -11,8 +11,10 @@ import {
   appendWslEnv,
   createWslCdpBridge,
   isWslEnvironment,
+  parseWslDriveMounts,
   resolveWindowsEnvVar,
   resolveWslWindowsNodeRuntime,
+  resolveWslWindowsSystemExe,
   rewriteCdpWebSocketUrl,
   windowsPathToWsl,
   wslDistroName,
@@ -25,6 +27,7 @@ import {
   configureLaunchers,
   isRemoteSshEnvironment,
   manualLaunchCommand,
+  openLocalFile,
   restoreLaunchers,
   scheduleRelaunchWithDebugPort
 } from '../lib/launcher.mjs';
@@ -661,4 +664,101 @@ test('WSL reads cmd environment output as UTF-16LE and hides Win32 subprocess wi
       return { status: 0, stdout: expectedPath + '/node.exe\n' };
     }
   }).command, expectedPath + '/node.exe');
+});
+
+test('WSL reveals validated paths via mounted Windows Explorer, converts drive roots, and restores only managed shortcuts', async () => {
+  const mounts = 'C:\\134 /win/c 9p rw,aname=drvfs;path=C:\\ 0 0\nD:\\134 /mnt/d drvfs rw 0 0\n';
+  assert.equal(parseWslDriveMounts(mounts).get('c'), '/win/c');
+  assert.equal(wslPathToWindows('/mnt/c', { runSpawn: () => ({ status: 1, stdout: '' }) }), 'C:\\');
+  assert.equal(wslPathToWindows('/win/c/Users/dev/a.txt', { runSpawn: () => ({ status: 1, stdout: '' }), readProcMounts: () => mounts }), 'C:\\Users\\dev\\a.txt');
+  assert.equal(
+    resolveWslWindowsSystemExe('explorer.exe', { env: {}, exists: p => p === '/win/c/Windows/explorer.exe', readProcMounts: () => mounts }),
+    '/win/c/Windows/explorer.exe'
+  );
+
+  const spawned = [];
+  const fakeSpawn = (cmd, args, opts) => {
+    spawned.push({ cmd, args, opts });
+    const child = new EventEmitter();
+    child.unref = () => {};
+    queueMicrotask(() => child.emit('spawn'));
+    return child;
+  };
+  await openLocalFile('file:///win/c/Users/dev/notes.md', {
+    action: 'reveal',
+    platform: 'linux',
+    env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+    spawnProcess: fakeSpawn,
+    exists: p => p === '/win/c/Users/dev/notes.md' || p === '/win/c/Windows/explorer.exe',
+    stat: () => ({ isDirectory: () => false }),
+    runSpawn: () => ({ status: 1, stdout: '' }),
+    readProcMounts: () => mounts
+  });
+  await openLocalFile('file:///mnt/c', {
+    action: 'reveal',
+    platform: 'linux',
+    env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+    spawnProcess: fakeSpawn,
+    exists: p => p === '/mnt/c' || p === '/win/c/Windows/explorer.exe',
+    stat: () => ({ isDirectory: () => true }),
+    runSpawn: () => ({ status: 1, stdout: '' }),
+    readProcMounts: () => mounts
+  });
+  assert.deepEqual(spawned[0], { cmd: '/win/c/Windows/explorer.exe', args: ['/select,C:\\Users\\dev\\notes.md'], opts: { detached: true, stdio: 'ignore' } });
+  assert.deepEqual(spawned[1], { cmd: '/win/c/Windows/explorer.exe', args: ['C:\\'], opts: { detached: true, stdio: 'ignore' } });
+
+  await assert.rejects(() => openLocalFile('file:///win/c/Users/dev/notes.md', {
+    action: 'reveal',
+    platform: 'linux',
+    env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+    spawnProcess: fakeSpawn,
+    exists: p => p === '/win/c/Users/dev/notes.md',
+    stat: () => ({ isDirectory: () => false }),
+    runSpawn: () => ({ status: 1, stdout: '' }),
+    readProcMounts: () => mounts
+  }), /explorer\.exe/);
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-wsl-managed-'));
+  try {
+    const scripts = [];
+    const cfg = configureLaunchers({
+      home: dir,
+      dataDir: dir,
+      platform: 'linux',
+      env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+      wsl: true,
+      runPowerShell(script) {
+        scripts.push(script);
+        return JSON.stringify({
+          changed: ['C:\\Users\\dev\\Desktop\\Antigravity.lnk'],
+          failed: ['C:\\Users\\Public\\Desktop\\Antigravity.lnk']
+        });
+      }
+    });
+    assert.deepEqual(cfg.updated, ['C:\\Users\\dev\\Desktop\\Antigravity.lnk']);
+    assert.deepEqual(cfg.failed, ['C:\\Users\\Public\\Desktop\\Antigravity.lnk']);
+    assert.ok(scripts[0].includes('CommonDesktopDirectory'));
+    assert.ok(scripts[0].includes('CommonStartup'));
+    assert.ok(scripts[0].includes('User Pinned\\StartMenu'));
+
+    let restoreScript = '';
+    let restoreList = '';
+    const rest = restoreLaunchers({
+      home: dir,
+      dataDir: dir,
+      platform: 'linux',
+      env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' },
+      wsl: true,
+      runPowerShell(script, psEnv) {
+        restoreScript = script;
+        restoreList = psEnv.AGY_LNK_LIST;
+        return JSON.stringify(['C:\\Users\\dev\\Desktop\\Antigravity.lnk']);
+      }
+    });
+    assert.deepEqual(rest.restored, ['C:\\Users\\dev\\Desktop\\Antigravity.lnk']);
+    assert.equal(restoreScript.includes('Get-ChildItem'), false, 'WSL restore must only restore tracked managed shortcuts');
+    assert.deepEqual(JSON.parse(restoreList), ['C:\\Users\\dev\\Desktop\\Antigravity.lnk']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

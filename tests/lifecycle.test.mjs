@@ -787,3 +787,15 @@ test('update downloads cancel rejected responses without masking the original fa
     assert.equal(cancelled, 1);
   }
 });
+
+test('retrySyncFs and lifecycle prune tolerate transient ENOTEMPTY, EBUSY, and ENOENT errors',async()=>{
+  const {RETRYABLE_FS_CODES,RETRYABLE_RMDIR_CODES,retrySyncFs}=await import('../lib/fs-tree.mjs');
+  assert.equal(RETRYABLE_RMDIR_CODES.has('ENOTEMPTY'),true);
+  let attempts=0;
+  const val=retrySyncFs(()=>{attempts++;if(attempts<3)throw Object.assign(new Error('busy'),{code:'EBUSY'});return 'ok';},RETRYABLE_FS_CODES,3,1);
+  assert.equal(val,'ok');
+  assert.equal(attempts,3);
+  const src=readFileSync(new URL('../lib/lifecycle.mjs',import.meta.url),'utf8');
+  assert.match(src,/RETRYABLE_RMDIR_CODES\.has/);
+  assert.match(src,/error\?\.code==='ENOENT'/);
+});

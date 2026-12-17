@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
-import {startNativeIntegration,declaredNativeNames,ensureLoopbackNoProxyEnv,isSwarmTarget,nativeSource} from '../lib/native-host.mjs';
+import {startNativeIntegration,declaredNativeNames,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource} from '../lib/native-host.mjs';
 import {interceptWorkbenchMainScript} from '../lib/workbench-resource.mjs';
 import {createSettingsStore, DEFAULT_SETTINGS} from '../lib/settings.mjs';
 import {createModuleRegistry} from '../packages/core/module-registry.mjs';
@@ -1403,5 +1403,83 @@ test('the marketplace reports effective versions and retries only failed cleanup
     const result=await rpc('modules.update');
     assert.equal(result.ok,false); assert.equal(result.version,'2.0.0');
     assert.equal((await rpc('demo.version',1)).version,'2.0.0');
+  }
+});
+
+test('fetchBundleFromPage chunks large /main.js reads without splitting UTF-16 surrogate pairs and always releases remote object', async () => {
+  const payload = `const A="😀";const B="🚀";const C=1;`;
+  let released = [];
+  const bundleObj = { status: 200, headers: { etag: '"chunk-v1"' }, source: payload };
+  const client = {
+    async send(method, params) {
+      if (method === 'Runtime.evaluate') {
+        assert.equal(params.returnByValue, false);
+        return { result: { objectId: 'obj-bundle' } };
+      }
+      if (method === 'Runtime.callFunctionOn') {
+        const fn = new Function(`return (${params.functionDeclaration});`)();
+        const args = (params.arguments || []).map(a => a.value);
+        return { result: { value: fn.apply(bundleObj, args) } };
+      }
+      if (method === 'Runtime.releaseObject') {
+        released.push(params.objectId);
+        return {};
+      }
+      return {};
+    }
+  };
+  const res = await fetchBundleFromPage(client, 'http://127.0.0.1:4500', {}, { chunked: true, chunkChars: 10 });
+  assert.equal(res.status, 200);
+  assert.equal(res.source, payload);
+  assert.equal(res.headers.etag, '"chunk-v1"');
+  assert.deepEqual(released, ['obj-bundle']);
+
+  released = [];
+  bundleObj.status = 500;
+  await assert.rejects(() => fetchBundleFromPage(client, 'http://127.0.0.1:4500', {}, { chunked: true, chunkChars: 10 }), /HTTP 500/);
+  assert.deepEqual(released, ['obj-bundle']);
+});
+
+test('stop aborts in-flight /json/list fetch and closes WSL bridge created mid-poll', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-stop-race-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12345\n');
+  const originalFetch = globalThis.fetch;
+  let aborted = false;
+  let bridgeClosed = 0;
+  const endpointStarted = Promise.withResolvers();
+  const endpointGate = Promise.withResolvers();
+  globalThis.fetch = async (_url, opts = {}) => {
+    if (opts.signal) {
+      opts.signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+    }
+    throw Object.assign(new Error('direct failed'), { code: 'ECONNREFUSED' });
+  };
+  try {
+    const stop = startNativeIntegration({
+      portFile,
+      dataDir: join(dir, 'data'),
+      parseSessionData: () => ({}),
+      onStatus: () => {},
+      wsl: true,
+      createCdpBridge: () => ({
+        async endpointFor() {
+          endpointStarted.resolve();
+          await endpointGate.promise;
+          return { host: '127.0.0.1', port: 49999 };
+        },
+        rewriteTargets: list => list,
+        async close() { bridgeClosed += 1; }
+      })
+    });
+    await endpointStarted.promise;
+    const stopping = stop();
+    endpointGate.resolve();
+    await stopping;
+    assert.equal(aborted, true);
+    assert.ok(bridgeClosed >= 1, 'WSL bridge opened during poll must be closed on stop');
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
   }
 });

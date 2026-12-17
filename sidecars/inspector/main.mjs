@@ -11,7 +11,7 @@ import { inspectRunningColdStartHost, markColdStartConnected, maybeReopenColdSta
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 import { DEFAULT_PROXY_BYPASS } from '../../lib/proxy.mjs';
 import { checkForUpdates } from '../../lib/updates.mjs';
-import { startUpdate, updateStatus } from '../../lib/update-manager.mjs';
+import { createCompatibilityRecoveryCoordinator, startUpdate, updateStatus } from '../../lib/update-manager.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
 
@@ -41,9 +41,24 @@ if (isMain()) {
     try { cancelPostUpdatePrompt?.(); } catch {}
     cancelPostUpdatePrompt = null;
   };
+  const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  const compatRecovery = createCompatibilityRecoveryCoordinator({
+    currentVersion: version,
+    home: paths.home,
+    settings,
+    remoteSsh,
+    onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`)
+  });
   const stop = startNativeIntegration({
     parseSessionData,
+    settings,
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
+    onCompatibilityError(info) {
+      void compatRecovery.report(info).catch(() => {});
+    },
+    onCompatibilityRecovered() {
+      compatRecovery.reset();
+    },
     onDebugPortReady() {
       everConnectedDebugPort = true;
       missingPortPolls = 0;
@@ -94,7 +109,6 @@ if (isMain()) {
       }
     }
   });
-  const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
   const closeWebUi = await startSidecarWebUi({
     version,
     getStatus: async () => {
@@ -139,6 +153,7 @@ if (isMain()) {
   let stopWatchdog = () => {};
   function shutdown(options) {
     shuttingDown = true;
+    compatRecovery.dispose();
     stopWatchdog();
     dismissPostUpdatePrompt();
     stopping ??= Promise.resolve().then(async () => {
