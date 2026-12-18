@@ -372,3 +372,16 @@ test('resolveWeeklyQuotaWindow isolates quota caches across account switches usi
   });
   assert.equal(degradedLive.source, 'fallback');
 });
+
+test('weekly quota does not fall back to pre-switch cached data or unscoped samples', () => {
+  const now=1_795_283_196_000, email='user@example.test';
+  const bucket={bucketId:'demo-weekly',window:'weekly',resetTimeMs:now+86400000};
+  const groups=[{displayName:'Gemini',buckets:[bucket]}];
+  const result=resolveWeeklyQuotaWindow({
+    now,email,quotaSince:now-1000,quotaEpoch:2,
+    fetchedAtMs:now,account:{email,groups,fetchedAtMs:now-2000},
+    accounts:{accounts:[{email,groups,syncedAtMs:now-2000}]},
+    quotaSamples:[bucket,{...bucket,email,quotaEpoch:1,fetchedAtMs:now}]
+  });
+  assert.equal(result.source,'fallback');
+});

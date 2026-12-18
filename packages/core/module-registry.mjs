@@ -451,6 +451,33 @@ export function createModuleRegistry({
     return manifest.pendingRemoval.length !== before;
   }
 
+  // An older core may have already updated the parent without understanding
+  // splitPlugins. Revisit the signed handoff once when opening this profile.
+  let splitChecked = false;
+  function migrateInstalledSplits(manifest) {
+    if (splitChecked) return false;
+    splitChecked = true;
+    let changed = false;
+    for (const id of manifest.installed) {
+      const dir = storedDir(id);
+      if (!dir || manifest.devMounts[id]) continue;
+      const parts = readJsonSafe(join(dir, 'module.json'), {})?.splitPlugins;
+      if (!Array.isArray(parts)) continue;
+      for (const part of parts) {
+        const target = part?.id;
+        if (!isValidModuleId(target) || manifest.installed.includes(target) ||
+            manifest.devMounts[target] || manifest.pendingLegacy.includes(target) ||
+            manifest.explicitlyUninstalled.includes(target) || !Array.isArray(part.files)) continue;
+        const listed = catalogEntry(cachedCatalog(), target);
+        if (!part.files.some(name => typeof name === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]+$/.test(name)
+            && listed?.dataFiles?.includes(name) && existsSync(join(resolvedDataDir, name)))) continue;
+        manifest.pendingLegacy.push(target);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   function ensureInitialized() {
     if (initializingManifest) return initializingManifest;
     const read = readManifestFile();
@@ -484,6 +511,7 @@ export function createModuleRegistry({
         dirty = true;
       }
       if (migrateAgyFast(manifest)) dirty = true;
+      if (migrateInstalledSplits(manifest)) dirty = true;
       if (retryPendingRemoval(manifest)) dirty = true;
       if (pruneOrphans(manifest)) dirty = true;
       if (dirty) saveManifest(manifest);
@@ -859,6 +887,26 @@ export function createModuleRegistry({
     if (current.source === 'dev-local') throw new Error('请先退出开发模式再安装');
     if (current.active && compareVersions(bundle.version, current.installedVersion) < 0) {
       throw new Error(`插件 ${id} 已安装 ${current.installedVersion}，拒绝降级到 ${bundle.version}`);
+    }
+    // A signed update may move part of its own data into a new optional plugin.
+    // Resolve it before switching the installed copy, including offline upgrades.
+    const split = bundleManifest(bundle).splitPlugins;
+    if (current.active && current.source === 'store' && Array.isArray(split)) {
+      for (const entry of split) {
+        const target = entry?.id;
+        const selection = writableManifest();
+        if (!isValidModuleId(target) || target === id || selection.explicitlyUninstalled.includes(target)
+            || resolveModuleState(target, selection).active || !Array.isArray(entry.files)) continue;
+        const owned = entry.files.filter(name => current.dataFiles.includes(name) &&
+          /^[a-zA-Z0-9][a-zA-Z0-9._-]+$/.test(name) && existsSync(join(resolvedDataDir, name)));
+        if (!owned.length) continue;
+        const part = await obtainBundle(target, source === 'offline');
+        const partManifest = bundleManifest(part.bundle);
+        if (partManifest.splitPlugins?.length || !owned.every(name => partManifest.dataFiles?.includes(name))) {
+          throw Error(`插件 ${target} 未声明接管原有数据，已保留旧版本`);
+        }
+        await installVerified(target, part.bytes, part.bundle, part.source);
+      }
     }
     commitBundle(id, bytes, bundle, source);
     rmSync(retainedBundlePath(id), { force: true });

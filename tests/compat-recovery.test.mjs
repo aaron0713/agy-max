@@ -17,6 +17,7 @@ test('createCompatibilityRecoveryCoordinator installs same-major updates, preven
   const paths = installationPaths(home);
   mkdirSync(paths.data, { recursive: true });
   const settings = createSettingsStore(paths.data);
+  settings.set({ autoInstallUpdates: true });
   let clock = 1_700_000_000_000;
   let release = { status: 'available', version: '1.99.0', canInstall: true };
   let status = { status: 'idle' };
@@ -101,6 +102,7 @@ test('startNativeIntegration stops re-injecting on hard compatibility failure, n
     onStatus: msg => statuses.push(msg)
   });
 
+  settings.set({ autoInstallUpdates: true });
   const buildHash = nativeSource(origin).match(/__agyNativeBuildHash="([0-9a-f]+)"/)[1];
   const rendererGlobals = {
     location: { origin },
@@ -536,4 +538,73 @@ test('startNativeIntegration pushes compat notice on native.compatBlocked withou
     globalThis.fetch = originalFetch;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('background checks and recovery installs respect persisted opt-in independently', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-prefs-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const settings = createSettingsStore(installationPaths(home).data);
+  let checked = 0, installed = 0;
+  const run = () => createCompatibilityRecoveryCoordinator({
+    home, settings, currentVersion: '1.6.2',
+    checkUpdates: async () => { checked++; return { status: 'available', canInstall: true, version: '1.9.0' }; },
+    installUpdate: async () => { installed++; }
+  }).report();
+  await run();
+  assert.deepEqual([checked, installed], [1, 0]);
+  settings.set({ autoCheckUpdates: false, autoInstallUpdates: true });
+  await run();
+  assert.deepEqual([checked, installed], [1, 0]);
+  settings.set({ autoCheckUpdates: true, autoInstallUpdates: false });
+  await run();
+  assert.deepEqual([checked, installed], [2, 0]);
+  settings.set({ autoInstallUpdates: true });
+  await run();
+  assert.deepEqual([checked, installed], [3, 1]);
+});
+
+test('a healthy sibling window cannot clear another window’s recovery attempt', async t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-mixed-'));
+  const portFile = join(home, 'port');
+  writeFileSync(portFile, '12345\n');
+  const settings = createSettingsStore(home);
+  settings.set({ autoInstallUpdates: true });
+  let installs = 0, repaired = false, resets = 0, pending;
+  const coordinator = createCompatibilityRecoveryCoordinator({
+    home, settings, currentVersion: '1.6.2', getUpdateStatus: () => ({ status: 'idle' }),
+    checkUpdates: async () => ({ status: 'available', canInstall: true, version: '1.7.0' }),
+    installUpdate: async () => { installs++; return { status: 'preparing' }; }
+  });
+  const targets = ['good','bad'].map(id => ({
+    id, type: 'page', title: 'Antigravity', url: 'https://127.0.0.1:5001/workspace',
+    webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/' + id
+  }));
+  const orig = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok:true, json: async () => targets });
+  const stop = startNativeIntegration({
+    portFile, settings, dataDir: home, parseSessionData: () => ({}), onStatus() {},
+    onCompatibilityError: info => { pending = coordinator.report(info); },
+    onCompatibilityRecovered: () => { resets++; coordinator.reset(); },
+    discover: async () => [], connect: async url => ({
+      socket: { readyState:1, addEventListener(){}, close(){} }, onEvent(){},
+      async send(method, params = {}) {
+        if (method === 'Page.getFrameTree') return { frameTree:{frame:{id:'frame'}} };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return {identifier:'script'};
+        if (params.expression?.includes('isHub')) return {result:{value:{isHub:true,title:'Antigravity'}}};
+        if (params.expression?.startsWith('location.origin===') && params.expression.includes('compatBlocked')) {
+          const healthy = repaired || url.endsWith('/good');
+          return {result:{value:{healthy,compatBlocked:!healthy,compatError:healthy?'':'missing'}}};
+        }
+        return {result:{value:true}};
+      }
+    })
+  });
+  t.after(async () => { globalThis.fetch = orig; await stop(); coordinator.dispose(); rmSync(home,{recursive:true,force:true}); });
+  await stop.ready;
+  for(let i=0;i<2;i++){await stop.check();await pending;}
+  assert.equal(resets,0);
+  assert.equal(installs,1);
+  repaired=true;
+  await stop.check();
+  assert.equal(resets,1);
 });

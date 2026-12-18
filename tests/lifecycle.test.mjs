@@ -871,6 +871,7 @@ test('host-managed sidecar defers interrupted install recovery to detached worke
       id:recoveryId,previous:{enabled:true},hadPrevious:true,replacement:'directory',hadInstallation:true,phase:'replacing'
     });
     mkdirSync(backupDir,{recursive:true});
+    copyTreeSafe(s.paths.installed,backupDir);
     resetDetachedInstallRecoveryAttempts(s.home);
     for(let i=0;i<DETACHED_RECOVERY_MAX_ATTEMPTS;i++){
       clock+=DETACHED_RECOVERY_COOLDOWN_MS+1000;
@@ -890,4 +891,64 @@ test('host-managed sidecar defers interrupted install recovery to detached worke
     resetDetachedInstallRecoveryAttempts(s.home);
     s.clean();
   }
+});
+
+test('invalid recovery metadata never disables or replaces the installed version',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const marker=join(s.paths.data,'install-recovery.json');
+    const record={id:'11111111-2222-3333-4444-555555555555',hadPrevious:true,previous:{enabled:true},hadInstallation:true,replacement:'directory',phase:'verifying'};
+    const config=readFileSync(s.paths.config);
+    for(const value of ['{truncated',JSON.stringify(record),JSON.stringify({...record,phase:'replacing'})]){
+      writeFileSync(marker,value);
+      const result=await reconcileInstallRecovery(s.home);
+      assert.ok(result.reason);
+      assert.equal(await recoverInterruptedInstall(s.paths),false);
+      assert.deepEqual(readFileSync(s.paths.config),config);
+      assert.equal(readFileSync(marker,'utf8'),value);
+    }
+    await installPlugin({bundle:newer,home:s.home,stop});
+    assert.equal(existsSync(marker),false);
+    assert.ok(readdirSync(s.paths.data).some(name=>name.startsWith('install-recovery.invalid-')));
+  }finally{s.clean();}
+});
+
+test('recovery is durable before disabling and can run independently of the sidecar',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`
+      import {installPlugin} from './lib/lifecycle.mjs';
+      await installPlugin({source:process.cwd(),home:process.argv[1],stop:async()=>process.exit(39)});
+    `,s.home],{encoding:'utf8',timeout:20000});
+    assert.equal(result.status,39,result.stderr);
+    assert.equal(inspectPendingInstallRecovery(s.paths).phase,'preparing');
+    const enabled=()=>JSON.parse(readFileSync(s.paths.config)).plugins['agy-max'].enabled;
+    assert.equal(enabled(),false);
+    const recovery=spawnSync(process.execPath,['scripts/install.mjs','--home',s.home,'--recover','--json'],{encoding:'utf8',timeout:20000});
+    assert.equal(recovery.status,0,recovery.stderr);
+    assert.equal(JSON.parse(recovery.stdout).recovered,true);
+    assert.equal(enabled(),true);
+    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,older.version);
+    assert.equal(inspectPendingInstallRecovery(s.paths).exists,false);
+  }finally{s.clean();}
+});
+
+test('independent watcher restores the previous installation when verification process dies',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`
+      import {installPlugin} from './lib/lifecycle.mjs';
+      await installPlugin({source:process.cwd(),home:process.argv[1],verify:async()=>process.exit(40)});
+    `,s.home],{encoding:'utf8',timeout:30000});
+    assert.equal(result.status,40,result.stderr);
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline&&updateStatus(s.home).status!=='rolled-back')await new Promise(r=>setTimeout(r,60));
+    assert.equal(updateStatus(s.home).status,'rolled-back');
+    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,older.version);
+    assert.equal(JSON.parse(readFileSync(s.paths.config)).plugins['agy-max'].enabled,true);
+    assert.equal(inspectPendingInstallRecovery(s.paths).exists,false);
+  }finally{s.clean();}
 });

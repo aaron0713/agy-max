@@ -83,11 +83,9 @@ if (isMain()) {
   }
   const paths = installationPaths();
   markHostManagedSidecar(true);
-  let recoveryScheduled = false;
-  await reconcileInstallRecovery(paths.home, {
-    onRecoveryScheduled: () => { recoveryScheduled = true; }
-  });
-  if (recoveryScheduled) {
+  const recovery = await reconcileInstallRecovery(paths.home).catch(() => ({ reason: 'unavailable' }));
+  if (recovery.reason) console.warn('[update] 恢复记录或备份异常，已保留现有安装，请使用完整安装包覆盖修复', recovery.reason);
+  if (recovery.scheduled) {
     const recoveryCheck = await waitForStartupInstallRecovery(paths, { loadedVersion: PLUGIN_VERSION });
     if (recoveryCheck.shouldExit) process.exit(0);
   }

@@ -1120,3 +1120,52 @@ test('plugin downloads stop after one retry and never retry a timeout, cancellat
     assert.equal(reg.isActive('optics'), false);
   }
 });
+
+test('split upgrades carry saved data online, offline and after a core upgrade, respecting explicit removal', async t => {
+  const id = 'base-pack', part = 'optional-part';
+  const dataFiles = ['demo-hosts.json'];
+  const pack = (name, version, manifest) => ({
+    id:name, version, meta:manifest, bytes:pluginBundle(signer, name, version, {}, { manifest })
+  });
+  const v1 = pack(id, '1.0.0', { dataFiles });
+  const v2 = pack(id, '1.0.1', { splitPlugins:[{id:part,files:dataFiles}] });
+  const child = pack(part, '1.0.0', {dataFiles});
+  for (const mode of ['online','offline','removed','fresh','old-core','failed']) {
+    const s = makeSandbox();
+    t.after(s.clean);
+    const state = { release: release(signer, [v1]) };
+    const { fetcher } = fakeGithub(state);
+    const open = () => makeRegistry(s, {fetcher});
+    const reg = open();
+    await reg.installModule(id);
+    reg.confirmLoaded(id);
+    const file = join(s.dataDir,dataFiles[0]);
+    if (mode !== 'fresh') writeFileSync(file,'saved');
+    state.release = release(signer, [v2,child], {tag:'plugins-next'});
+    if (mode === 'removed') {
+      await reg.installModule(part);
+      await reg.uninstallModule(part);
+    }
+    if (mode === 'failed') {
+      state.tamper = { [Object.keys(state.release.assets).find(name=>name.includes(part))]:Buffer.from('broken') };
+      await assert.rejects(reg.updateModule(id));
+      assert.equal(reg.moduleManifest(id).version,v1.version);
+      assert.equal(readFileSync(file,'utf8'),'saved');
+      continue;
+    }
+    if (mode === 'old-core') {
+      rmSync(file);
+      await reg.updateModule(id);
+      writeFileSync(file,'saved');
+      assert.equal(reg.isActive(part),false);
+      await open().repairSelected();
+    } else if (mode === 'offline') {
+      const response = await reg.importOffline(offlineCollection(state.release),{install:[id]});
+      assert.deepEqual(response.failed,[]);
+    } else await reg.updateModule(id);
+    const reopened = open();
+    assert.equal(reopened.isActive(part), !['fresh','removed'].includes(mode),mode);
+    assert.equal(reopened.moduleManifest(id).version,v2.version);
+    if (mode !== 'fresh') assert.equal(readFileSync(file,'utf8'),'saved');
+  }
+});

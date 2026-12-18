@@ -26,7 +26,7 @@ test('renaming a valid account never drops a damaged account from the saved inde
 });
 
 test('the core defines only its own settings and keeps keys of plugins that are not loaded', () => {
-  assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), ['accountQuotaWindow', 'accountSwitcher', 'accountViewMode', 'coldStartReopen', 'enabled', 'multiAccount', 'translateSessionTitles']);
+  assert.deepEqual(Object.keys(DEFAULT_SETTINGS).sort(), ['accountQuotaWindow', 'accountSwitcher', 'accountViewMode', 'autoCheckUpdates', 'autoInstallUpdates', 'coldStartReopen', 'enabled', 'multiAccount', 'translateSessionTitles']);
   const dir = mkdtempSync(join(tmpdir(), 'agy-settings-'));
   try {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({ futurePluginKey: { level: 7 }, compact: false }));
@@ -221,6 +221,14 @@ test('account switch advances quotaEpoch and quotaSince and drops stale or degra
   assert.equal(degradedBob.staleQuota, true);
   assert.equal(degradedBob.accounts.find(a => a.id === 'acct-b').groups[0].buckets[0].remainingFraction, 0.55);
 
+  const beforeDelayed = readFileSync(join(dir, 'accounts.json'), 'utf8');
+  const withoutVault = createAccountsStore(dir, { vault: { supported: false }, appStoragePath: '' });
+  for (const email of ['alice@example.test', 'bob@example.test']) {
+    const delayed = withoutVault.syncActive({ email, groups: bobGroups, quotaSince: switched.quotaSince, fetchedAtMs: preSwitchAt });
+    assert.equal(delayed.staleQuota, true);
+    assert.equal(delayed.activeId, 'acct-b');
+  }
+  assert.equal(readFileSync(join(dir, 'accounts.json'), 'utf8'), beforeDelayed);
   // refreshLocalQuotas rejects mismatched epoch
   const staleRefresh = store.refreshLocalQuotas({ quotaEpoch: 0 });
   assert.equal(staleRefresh.staleQuota, true);
