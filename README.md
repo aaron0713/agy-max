@@ -28,9 +28,9 @@
   </p>
 </div>
 
-**v1.6.2 修复了 Antigravity 2.41.1 右侧面板无法打开的问题。** 若旧版面板打不开，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.2/agy-max-v1.6.2.zip) 解压后直接覆盖安装。为保留设置，请勿先卸载。[完整发布说明](docs/releases/v1.6.2.md#中文)
+**v1.6.3 新增界面兼容性恢复提示，改善慢速 SSH 加载和账号切换后的额度显示。** 如果旧面板打不开，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.3/agy-max-v1.6.3.zip) 解压后直接覆盖安装，保留现有设置和插件。[完整发布说明](docs/releases/v1.6.3.md#中文)
 
-Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
+**Google Colab GPU** 已作为独立插件提供。建议先更新核心，再到插件市场更新 SSH 服务器。已有的 Colab 主机可继续使用，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)
 
 <p align="center">
   <img src="docs/images/usage-overview.png" alt="用量概览" width="100%" />
@@ -188,6 +188,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ---
 
 ## 更新日志
+
+### v1.6.3
+
+- 兼容性故障时可从提示卡手动更新，安装中断时尝试恢复旧版。改进慢速 SSH 连接下的语言包加载。
+- 修复切换账号时旧额度覆盖新数据的问题。配套插件支持独立管理 Colab，并在关机前确认 Drive 上传和原运行时身份。
+
+[完整 v1.6.3 发布说明](docs/releases/v1.6.3.md#中文)
 
 ### v1.6.2
 

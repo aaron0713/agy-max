@@ -1626,3 +1626,48 @@ test('sanitizePollError and detectLeakedEnvProxyConfig protect secrets and expos
   assert.equal(health.debugPortReached, true);
   assert.equal(health.lastPollError, null);
 });
+
+test('purge passes plugin storage keys as CDP arguments and checks the current origin', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-purge-keys-'));
+  const portFile = join(root, 'port');
+  writeFileSync(portFile, '12345\n');
+  const origin = 'https://127.0.0.1:5011';
+  const key = 'sample "quoted" key';
+  const plugin = join(root, 'keys');
+  fs.mkdirSync(plugin);
+  writeFileSync(join(plugin, 'module.json'), JSON.stringify({ id:'keys', version:'1.0.0', coreApi:4, serverEntry:'./service.mjs' }));
+  writeFileSync(join(plugin, 'service.mjs'), 'export function registerModule(bus){bus.on("window.purge","keys",()=>[' + JSON.stringify(key) + '])}');
+  const registry = createModuleRegistry({ home:root, dataDir:root, fetcher:null });
+  await registry.mountDev('keys',plugin);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({json:async()=>[{id:'win',type:'page',title:'Antigravity',url:origin+'/c/demo',webSocketDebuggerUrl:'ws://127.0.0.1:12345/devtools/page/win'}]});
+  const calls = [];
+  t.after(()=>{globalThis.fetch=originalFetch;rmSync(root,{recursive:true,force:true});});
+  const stop = startNativeIntegration({
+    portFile,dataDir:root,moduleRegistryOverride:registry,onStatus(){},parseSessionData:()=>({}),discover:async()=>[],
+    connect:async()=>({
+      onEvent(){},socket:{readyState:1,addEventListener(){},close(){}},
+      async send(method,params={}){
+        calls.push({method,params});
+        if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'frame'}}};
+        if(method==='Page.addScriptToEvaluateOnNewDocument')return {identifier:'script'};
+        if(params.expression==='globalThis')return {result:{objectId:'page'}};
+        return {result:{value:true}};
+      }
+    })
+  });
+  try { await stop.ready; } finally { await stop({purge:true}); }
+  const call = calls.find(c=>c.params.functionDeclaration?.includes('localStorage.removeItem'));
+  assert.equal(call.method,'Runtime.callFunctionOn');
+  assert.equal(call.params.functionDeclaration.includes(key),false);
+  const removed=[];
+  const location={origin:'https://example.invalid',pathname:'/'};
+  const run=vm.runInNewContext('('+call.params.functionDeclaration+')',{location,localStorage:{removeItem:k=>removed.push(k)}});
+  const args=call.params.arguments.map(a=>a.value);
+  await run(...args);
+  assert.deepEqual(removed,[]);
+  location.origin=origin;
+  await run(...args);
+  assert.deepEqual(removed,[key]);
+  assert.ok(calls.some(c=>c.method==='Runtime.releaseObject'&&c.params.objectId==='page'));
+});
