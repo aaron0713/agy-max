@@ -4,16 +4,65 @@ import { fileURLToPath } from 'node:url';
 import { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript } from '../../lib/session-parser.mjs';
 import { startNativeIntegration } from '../../lib/native-host.mjs';
 import { serveRuntime, startParentWatchdog } from '../../lib/runtime-control.mjs';
-import { installationPaths } from '../../lib/lifecycle.mjs';
+import { inspectPendingInstallRecovery, installationPaths, markHostManagedSidecar } from '../../lib/lifecycle.mjs';
 import { createSettingsStore } from '../../lib/settings.mjs';
 import { clearAutoRelaunchAttempt, configureLaunchers, hasCustomLauncher, isRemoteSshEnvironment, manualLaunchCommand, maybePromptPostUpdateRelaunch, scheduleRelaunchWithDebugPort } from '../../lib/launcher.mjs';
 import { inspectRunningColdStartHost, markColdStartConnected, maybeReopenColdStart } from '../../lib/cold-start-reopen.mjs';
 import { startSidecarWebUi } from '../../lib/sidecar-ui.mjs';
 import { DEFAULT_PROXY_BYPASS } from '../../lib/proxy.mjs';
 import { checkForUpdates } from '../../lib/updates.mjs';
-import { createCompatibilityRecoveryCoordinator, startUpdate, updateStatus } from '../../lib/update-manager.mjs';
+import { createCompatibilityRecoveryCoordinator, reconcileInstallRecovery, startUpdate, updateStatus } from '../../lib/update-manager.mjs';
 
 export { getAppDataDir, listRecentConversations, resolveConversationId, parseSessionData, exportTranscript };
+
+const PLUGIN_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+
+function readOnDiskInstalledVersion(installDir) {
+  let pluginVersion = null;
+  let packageVersion = null;
+  try {
+    const parsed = JSON.parse(readFileSync(join(installDir, 'plugin.json'), 'utf8'));
+    if (typeof parsed?.version === 'string' && parsed.version) pluginVersion = parsed.version;
+  } catch {}
+  try {
+    const parsed = JSON.parse(readFileSync(join(installDir, 'package.json'), 'utf8'));
+    if (typeof parsed?.version === 'string' && parsed.version) packageVersion = parsed.version;
+  } catch {}
+  if (pluginVersion && packageVersion && pluginVersion !== packageVersion) return null;
+  return pluginVersion || packageVersion;
+}
+
+function isPluginEnabledInConfig(configPath) {
+  try {
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'));
+    return parsed?.plugins?.['agy-max']?.enabled === true;
+  } catch {
+    return false;
+  }
+}
+
+export async function waitForStartupInstallRecovery(paths, {
+  loadedVersion = PLUGIN_VERSION,
+  timeoutMs = 4000,
+  pollIntervalMs = 100,
+  inspectRecovery = inspectPendingInstallRecovery,
+  sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  now = Date.now
+} = {}) {
+  const deadline = now() + timeoutMs;
+  while (now() < deadline && inspectRecovery(paths).needsRollback) {
+    await sleep(pollIntervalMs);
+  }
+  const stillPending = inspectRecovery(paths).needsRollback;
+  if (!isPluginEnabledInConfig(paths.config)) {
+    return { shouldExit: true, reason: 'disabled', stillPending };
+  }
+  const diskVersion = readOnDiskInstalledVersion(paths.installed);
+  if (!diskVersion || diskVersion !== loadedVersion) {
+    return { shouldExit: true, reason: 'version-mismatch', diskVersion, loadedVersion, stillPending };
+  }
+  return { shouldExit: false, reason: 'ok', diskVersion, loadedVersion, stillPending };
+}
 
 function isMain() {
   if (typeof import.meta.main === 'boolean') return import.meta.main;
@@ -33,6 +82,15 @@ if (isMain()) {
     process.env[key] = [...entries, ...DEFAULT_PROXY_BYPASS.split(',').filter(entry => !seen.has(entry))].join(',');
   }
   const paths = installationPaths();
+  markHostManagedSidecar(true);
+  let recoveryScheduled = false;
+  await reconcileInstallRecovery(paths.home, {
+    onRecoveryScheduled: () => { recoveryScheduled = true; }
+  });
+  if (recoveryScheduled) {
+    const recoveryCheck = await waitForStartupInstallRecovery(paths, { loadedVersion: PLUGIN_VERSION });
+    if (recoveryCheck.shouldExit) process.exit(0);
+  }
   const settings = createSettingsStore();
   const remoteSsh = isRemoteSshEnvironment();
   let missingPortPolls = 0, shortcutsHealed = false, everConnectedDebugPort = false, shuttingDown = false, coldStartHandled = false;
@@ -41,20 +99,25 @@ if (isMain()) {
     try { cancelPostUpdatePrompt?.(); } catch {}
     cancelPostUpdatePrompt = null;
   };
-  const version = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version;
+  const version = PLUGIN_VERSION;
   const compatRecovery = createCompatibilityRecoveryCoordinator({
     currentVersion: version,
     home: paths.home,
     settings,
     remoteSsh,
-    onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`)
+    onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
+    onCheckResult: snap => { void stop?.syncCompatNotice?.({ updateCheck: snap }).catch(() => {}); }
   });
   const stop = startNativeIntegration({
     parseSessionData,
     settings,
     onStatus: message => console.log(`[${new Date().toISOString()}] ${message}`),
     onCompatibilityError(info) {
-      void compatRecovery.report(info).catch(() => {});
+      void compatRecovery.report(info).then(res => {
+        if (res && res.action && res.action !== 'skip') {
+          void stop.syncCompatNotice?.().catch(() => {});
+        }
+      }, () => {});
     },
     onCompatibilityRecovered() {
       compatRecovery.reset();
@@ -125,7 +188,7 @@ if (isMain()) {
         platform: process.platform,
         mode: remoteSsh ? 'remote' : 'local',
         manualCommand: remoteSsh ? '' : manualLaunchCommand({ home: paths.home }),
-        update: updateStatus(paths.home)
+        update: updateStatus(paths.home, { recoveryScheduled: (await reconcileInstallRecovery(paths.home)).scheduled })
       };
     },
     onToggle: async ({ enabled } = {}) => {
@@ -144,7 +207,7 @@ if (isMain()) {
     onRelaunch: () => remoteSsh ? { scheduled: false, reason: 'remote' } : scheduleRelaunchWithDebugPort({ dataDir: paths.data, home: paths.home }),
     onCheckUpdate: () => checkForUpdates({ currentVersion: version, home: paths.home }),
     onInstallUpdate: ({ version: expectedVersion } = {}) => startUpdate({ currentVersion: version, expectedVersion, home: paths.home }),
-    onUpdateStatus: () => updateStatus(paths.home)
+    onUpdateStatus: async () => updateStatus(paths.home, { recoveryScheduled: (await reconcileInstallRecovery(paths.home)).scheduled })
   }).catch(error => {
     console.error('Sidecar Web UI startup failed:', error);
     return async () => {};

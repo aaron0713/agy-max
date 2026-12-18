@@ -9,7 +9,9 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
-import {startNativeIntegration,declaredNativeNames,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource} from '../lib/native-host.mjs';
+import {once} from 'node:events';
+import {createNativeDeclarationCache} from '../lib/native-cache.mjs';
+import {startNativeIntegration,declaredNativeNames,detectLeakedEnvProxyConfig,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource,NATIVE_BUNDLE_CHUNK_CHARS,sanitizePollError} from '../lib/native-host.mjs';
 import {interceptWorkbenchMainScript} from '../lib/workbench-resource.mjs';
 import {createSettingsStore, DEFAULT_SETTINGS} from '../lib/settings.mjs';
 import {createModuleRegistry} from '../packages/core/module-registry.mjs';
@@ -1482,4 +1484,145 @@ test('stop aborts in-flight /json/list fetch and closes WSL bridge created mid-p
     globalThis.fetch = originalFetch;
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('local window always uses chunked fetchBundleFromPage fallback when direct readLocalBundle fails', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-local-chunked-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '54999\n');
+  const localOrigin = 'https://127.0.0.1:54998';
+  const localSource = `const LocalAlpha=1;const pad="${'a'.repeat(NATIVE_BUNDLE_CHUNK_CHARS - 20)}😀";const LocalBeta=2;`;
+  const bundleObj = { status: 200, headers: { etag: '"local-v1"' }, source: localSource };
+  const pageCalls = [];
+  let directAttempts = 0;
+  let capturedOpts = null;
+  let discoveredNames = null;
+  const baseDiscover = createNativeDeclarationCache({
+    directory: join(dir, 'cache'),
+    request: async () => {
+      directAttempts += 1;
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:54998'), { code: 'ECONNREFUSED' });
+    }
+  });
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => [{ id: 'hub-local', type: 'page', title: 'Antigravity', url: `${localOrigin}/workspace`, webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-local' }]
+  }));
+  const host = startNativeIntegration({
+    dataDir: join(dir, 'data'),
+    portFile,
+    wsl: false,
+    env: {},
+    parseSessionData: () => ({}),
+    onStatus: () => {},
+    connect: async () => ({
+      socket: { readyState: 1, addEventListener() {}, close() {} },
+      onEvent() {},
+      async send(method, params = {}) {
+        pageCalls.push({ method, params });
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+        if (method === 'Runtime.evaluate' && params.expression?.includes('const isHub=')) {
+          return { result: { value: { ua: 'Antigravity/2.41.0', isHub: true, title: 'Antigravity' } } };
+        }
+        if (method === 'Runtime.evaluate' && params.expression?.startsWith('fetch(')) {
+          assert.equal(params.returnByValue, false, 'local window fallback must use chunked mode');
+          return { result: { objectId: 'bundle-obj-1' } };
+        }
+        if (method === 'Runtime.callFunctionOn' && params.objectId === 'bundle-obj-1') {
+          const fn = new Function(`return (${params.functionDeclaration});`)();
+          const args = (params.arguments || []).map(a => a.value);
+          return { result: { value: fn.apply(bundleObj, args) } };
+        }
+        if (method === 'Runtime.releaseObject') return {};
+        return { result: { value: '' } };
+      }
+    }),
+    discover: async (targetOrigin, opts) => {
+      capturedOpts = opts;
+      discoveredNames = await baseDiscover(targetOrigin, opts);
+      return discoveredNames;
+    }
+  });
+  t.after(async () => {
+    await host();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await host.ready;
+  assert.equal(directAttempts, 1);
+  assert.equal(capturedOpts?.preferFallback, undefined);
+  assert.deepEqual([...discoveredNames], ['LocalAlpha', 'pad', 'LocalBeta']);
+  assert.ok(pageCalls.filter(c => c.method === 'Runtime.callFunctionOn').length >= 3);
+  assert.ok(pageCalls.some(c => c.method === 'Runtime.releaseObject' && c.params.objectId === 'bundle-obj-1'));
+});
+
+test('sanitizePollError and detectLeakedEnvProxyConfig protect secrets and expose poll diagnostics on health()', async t => {
+  assert.equal(
+    sanitizePollError(Object.assign(new Error("ENOENT: no such file or directory, open '/Users/alice/Library/Application Support/Antigravity/DevToolsActivePort'"), { code: 'ENOENT' })),
+    'ENOENT: no such file or directory'
+  );
+  const agg = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new AggregateError([Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9222'), { code: 'ECONNREFUSED' })], ''), { code: 'ECONNREFUSED' })
+  });
+  assert.equal(sanitizePollError(agg), 'connect ECONNREFUSED 127.0.0.1:9222');
+  const leaky = new Error('Proxy error http://user:pass@127.0.0.1:7890/json/list?token=mysecret at C:\\Users\\alice\\app\\file.txt');
+  const clean = sanitizePollError(leaky);
+  assert.ok(!clean.includes('user:pass'));
+  assert.ok(!clean.includes('mysecret'));
+  assert.ok(!clean.includes('C:\\Users\\alice'));
+
+  assert.deepEqual(detectLeakedEnvProxyConfig({}), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '0', NODE_OPTIONS: '--max-old-space-size=4096' }), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --secret=abc' }), ['NODE_OPTIONS=--use-env-proxy', 'NODE_USE_ENV_PROXY=1']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-poll-diag-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  const server = createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+
+  const statuses = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' })
+    });
+  });
+
+  const host = startNativeIntegration({
+    dataDir: join(dir, 'data'),
+    portFile,
+    wsl: false,
+    env: { NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --secret=supersecret' },
+    parseSessionData: () => ({}),
+    onStatus: msg => statuses.push(msg),
+    discover: async () => []
+  });
+  t.after(async () => {
+    await host();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await host.ready;
+  let health = await host.health();
+  assert.equal(health.debugPortReached, false);
+  assert.match(health.lastPollError, /ENOENT/);
+  assert.ok(!health.lastPollError.includes(dir));
+  const warnings = statuses.filter(msg => msg.includes('NODE_USE_ENV_PROXY=1') && msg.includes('NODE_OPTIONS=--use-env-proxy'));
+  assert.equal(warnings.length, 1);
+  assert.ok(!warnings[0].includes('supersecret'));
+
+  writeFileSync(portFile, `${port}\n`);
+  await host.check();
+  health = await host.health();
+  assert.equal(health.debugPortReached, true);
+  assert.equal(health.lastPollError, null);
 });

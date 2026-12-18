@@ -69,6 +69,16 @@ test('shouldBypassProxy, resolveEffectiveProxyConfig, and createProxyFetcher res
   assert.equal(shouldBypassProxy('https://internal.dev:8443/v1', 'internal.dev:8443'), true);
   assert.equal(shouldBypassProxy('https://internal.dev:443/v1', 'internal.dev:8443'), false);
 
+  assert.equal(shouldBypassProxy('https://api.example.com/v1', '*.example.*'), true);
+  assert.equal(shouldBypassProxy('https://a.b.example.co.uk/v1', '*.example.*'), true);
+  assert.equal(shouldBypassProxy('https://example.com/v1', '*.example.*'), false);
+  assert.equal(shouldBypassProxy('https://notexample.com/v1', '*.example.*'), false);
+  assert.equal(shouldBypassProxy('https://db.internal-us.corp/v1', '*.internal-*.corp'), true);
+  assert.equal(shouldBypassProxy('https://internal-us.corp/v1', '*.internal-*.corp'), false);
+  assert.equal(shouldBypassProxy('https://example.com/v1', '.example.*'), true);
+  assert.equal(shouldBypassProxy('https://api.example.com/v1', '.example.*'), true);
+  assert.equal(shouldBypassProxy('https://notexample.com/v1', '.example.*'), false);
+
   const dir = mkdtempSync(join(tmpdir(), 'agy-proxy-cfg-'));
   try {
     writeFileSync(join(dir, 'settings.json'), JSON.stringify({

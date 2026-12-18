@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createAccountsStore } from '../lib/accounts.mjs';
+import { createQuotaScopeGuard, shouldSyncQuotaSummary } from '../lib/account-helpers.mjs';
 import { DEFAULT_SETTINGS, createSettingsStore, currentDefaults, exportSanitizedSettings, importSanitizedSettings, portableSettingKeys, registerPluginSettings } from '../lib/settings.mjs';
 
 const raw = dir => JSON.parse(readFileSync(join(dir, 'settings.json'), 'utf8'));
@@ -141,4 +142,110 @@ test('saving a setting uses one valid snapshot and never replaces unreadable pre
   writeFileSync(path,'{broken');
   assert.throws(() => store.set({ enabled:true }));
   assert.equal(readFileSync(path,'utf8'),'{broken');
+});
+
+test('account switch advances quotaEpoch and quotaSince and drops stale or degraded quota snapshots', context => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-quota-epoch-'));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  let clock = 1_700_000_000_000;
+  let activeSlot = { email: 'alice@example.test', hash: 'HASH_A' };
+  const savedSlots = new Map([
+    ['acct-a', { email: 'alice@example.test', hash: 'HASH_A' }],
+    ['acct-b', { email: 'bob@example.test', hash: 'HASH_B' }]
+  ]);
+  const fakeVault = {
+    supported: true,
+    backend: 'darwin-keychain',
+    probe: () => ({ supported: true, reason: '' }),
+    inspectActive: () => ({ exists: true, ...activeSlot }),
+    inspectSaved: id => savedSlots.has(id) ? { exists: true, ...savedSlots.get(id) } : { exists: false, hash: '', email: '' },
+    hasSaved: id => savedSlots.has(id),
+    saveActiveTo: id => { savedSlots.set(id, { ...activeSlot }); return { ok: true, ...activeSlot }; },
+    restoreToActive: id => { activeSlot = { ...savedSlots.get(id) }; return { ok: true, ...activeSlot }; }
+  };
+  writeFileSync(join(dir, 'accounts.json'), JSON.stringify({
+    version: 2,
+    activeId: 'acct-a',
+    accounts: [
+      { id: 'acct-a', email: 'alice@example.test', hasCredential: true, credHash: 'HASH_A', groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.9, resetTimeMs: clock + 3600_000 }] }] },
+      { id: 'acct-b', email: 'bob@example.test', hasCredential: true, credHash: 'HASH_B', groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.4, resetTimeMs: clock + 3600_000 }] }] }
+    ]
+  }));
+
+  const store = createAccountsStore(dir, { now: () => clock, vault: fakeVault, appStoragePath: '' });
+  const before = store.list();
+  assert.equal(before.quotaEpoch, 0);
+  const preSwitchAt = clock;
+
+  // Switching to acct-b bumps quotaEpoch and quotaSince
+  clock += 10_000;
+  const switched = store.switchAccount('acct-b', { triggerRelaunch: false });
+  assert.equal(switched.activeId, 'acct-b');
+  assert.equal(switched.quotaEpoch, 1);
+  assert.equal(switched.quotaSince, clock);
+
+  // Clear pendingSwitch with a valid fresh sync for bob
+  clock += 1000;
+  const bobGroups = [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.55, resetTimeMs: clock + 3600_000 }] }];
+  const freshBob = store.syncActive({ email: 'bob@example.test', groups: bobGroups, quotaEpoch: 1, fetchedAtMs: clock });
+  assert.equal(freshBob.staleQuota, undefined);
+  assert.equal(freshBob.accounts.find(a => a.id === 'acct-b').groups[0].buckets[0].remainingFraction, 0.55);
+
+  // Delayed response from old epoch (0) for alice must be dropped without flipping activeId or overwriting groups
+  const staleAlice = store.syncActive({
+    email: 'alice@example.test',
+    groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.11, resetTimeMs: clock + 3600_000 }] }],
+    quotaEpoch: 0,
+    fetchedAtMs: preSwitchAt
+  });
+  assert.equal(staleAlice.staleQuota, true);
+  assert.equal(staleAlice.activeId, 'acct-b');
+  assert.equal(staleAlice.accounts.find(a => a.id === 'acct-a').groups[0].buckets[0].remainingFraction, 0.9);
+
+  // Delayed pre-switch timestamp or degraded probe for bob must not overwrite bob's live groups
+  const staleTimeBob = store.syncActive({
+    email: 'bob@example.test',
+    groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.05, resetTimeMs: clock + 3600_000 }] }],
+    fetchedAtMs: preSwitchAt
+  });
+  assert.equal(staleTimeBob.staleQuota, true);
+  assert.equal(staleTimeBob.accounts.find(a => a.id === 'acct-b').groups[0].buckets[0].remainingFraction, 0.55);
+
+  const degradedBob = store.syncActive({
+    email: 'bob@example.test',
+    groups: [{ displayName: 'Gemini', buckets: [{ bucketId: 'g-5h', window: '5h', remainingFraction: 0.02, resetTimeMs: clock + 3600_000 }] }],
+    quotaEpoch: 1,
+    fetchedAtMs: clock + 500,
+    degraded: true
+  });
+  assert.equal(degradedBob.staleQuota, true);
+  assert.equal(degradedBob.accounts.find(a => a.id === 'acct-b').groups[0].buckets[0].remainingFraction, 0.55);
+
+  // refreshLocalQuotas rejects mismatched epoch
+  const staleRefresh = store.refreshLocalQuotas({ quotaEpoch: 0 });
+  assert.equal(staleRefresh.staleQuota, true);
+
+  // createQuotaScopeGuard and shouldSyncQuotaSummary enforce epoch + timestamp isolation
+  const guard = createQuotaScopeGuard({ email: 'alice@example.test', epoch: 1, sinceMs: 1000 });
+  const tokA = guard.begin({ now: 1200 });
+  assert.equal(guard.accept(tokA, { email: 'alice@example.test', fetchedAtMs: 1250 }), true);
+  assert.equal(guard.accept(tokA, { email: 'alice@example.test', fetchedAtMs: 1250, degraded: true }), false);
+  guard.advance({ email: 'bob@example.test', now: 2000 });
+  assert.equal(guard.accept(tokA, { email: 'alice@example.test', fetchedAtMs: 2100 }), false);
+  const tokB = guard.begin({ now: 2050 });
+  assert.equal(guard.accept(tokB, { email: 'alice@example.test', fetchedAtMs: 2100 }), false);
+  assert.equal(guard.accept(tokB, { email: 'bob@example.test', fetchedAtMs: 1999 }), false);
+  assert.equal(guard.accept(tokB, { email: 'bob@example.test', fetchedAtMs: 2100 }), true);
+
+  const syncGate = shouldSyncQuotaSummary({
+    hasSummary: true,
+    lastSyncAtMs: 2000,
+    accountEmail: 'bob@example.test',
+    prevAccountEmail: 'bob@example.test',
+    quotaEpoch: 2,
+    prevQuotaEpoch: 1,
+    now: 2100
+  });
+  assert.equal(syncGate.sync, true);
+  assert.equal(syncGate.reason, 'epoch_changed');
 });

@@ -320,3 +320,55 @@ test('a conversation\'s first error is announced, but not one already there when
   assert.equal(newErrorSince(seen, 'b', err(9, 'old error')), '', 'a blip without state does not re-announce the same error');
   assert.equal(newErrorSince(seen, 'b', err(12, 'new error')), 'new error');
 });
+
+test('resolveWeeklyQuotaWindow isolates quota caches across account switches using email, quotaEpoch, and quotaSince', () => {
+  const now = 1_795_283_196_000;
+  const resetA = now + 3 * 86400_000;
+  const resetB = now + 5 * 86400_000;
+  const groupsA = [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.2, resetTimeMs: resetA }] }];
+  const groupsB = [{ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-weekly', window: 'weekly', remainingFraction: 0.8, resetTimeMs: resetB }] }];
+
+  // 1. Stale live account belonging to alice must NOT be used when viewing bob
+  const crossEmail = resolveWeeklyQuotaWindow({
+    email: 'bob@example.test',
+    account: { email: 'alice@example.test', groups: groupsA },
+    accounts: { activeId: 'a1', accounts: [{ id: 'a1', email: 'alice@example.test', groups: groupsA }] },
+    now
+  });
+  assert.equal(crossEmail.source, 'fallback');
+  assert.equal(crossEmail.resetTimeMs, null);
+
+  // 2. Stale epoch or pre-switch fetchedAtMs or degraded flag rejects stale live snapshot and falls back cleanly
+  const staleEpoch = resolveWeeklyQuotaWindow({
+    email: 'bob@example.test',
+    quotaEpoch: 3,
+    quotaSince: now - 10_000,
+    fetchedAtMs: now - 5_000,
+    account: { email: 'bob@example.test', quotaEpoch: 2, groups: groupsA },
+    accounts: { activeId: 'b1', accounts: [{ id: 'b1', email: 'bob@example.test', groups: groupsB, syncedAtMs: now - 2_000 }] },
+    now
+  });
+  assert.equal(staleEpoch.source, 'cached-account');
+  assert.equal(staleEpoch.resetTimeMs, resetB);
+
+  const staleTimestamp = resolveWeeklyQuotaWindow({
+    email: 'bob@example.test',
+    quotaSince: now - 10_000,
+    fetchedAtMs: now - 20_000,
+    account: { email: 'bob@example.test', groups: groupsA },
+    quotaSamples: [
+      { bucketId: 'gemini-weekly', resetTimeMs: resetA, lastAt: now - 30_000, email: 'alice@example.test' },
+      { bucketId: 'gemini-weekly', resetTimeMs: resetB, lastAt: now - 1_000, email: 'bob@example.test' }
+    ],
+    now
+  });
+  assert.equal(staleTimestamp.source, 'samples');
+  assert.equal(staleTimestamp.resetTimeMs, resetB);
+
+  const degradedLive = resolveWeeklyQuotaWindow({
+    email: 'bob@example.test',
+    account: { email: 'bob@example.test', degraded: true, groups: groupsA },
+    now
+  });
+  assert.equal(degradedLive.source, 'fallback');
+});
