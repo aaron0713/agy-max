@@ -4,7 +4,7 @@ import {mkdtempSync,readdirSync,writeFileSync,readFileSync,rmSync} from 'node:fs
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:http';
-import {createNativeDeclarationCache,declaredNativeNames,readLocalBundle} from '../lib/native-cache.mjs';
+import {checkBundleResponse,combineFetchErrors,createNativeDeclarationCache,declaredNativeNames,readLocalBundle} from '../lib/native-cache.mjs';
 import { interceptWorkbenchMainScript } from '../lib/workbench-resource.mjs';
 
 test('a remote 200 without an ETag uses its new body even when the request identified an older cached script', async () => {
@@ -100,4 +100,30 @@ test('readLocalBundle supports loopback http origins and rejects non-loopback or
     assert.throws(()=>readLocalBundle('http://example.com:1234'),/只支持本机界面/);
     assert.throws(()=>readLocalBundle('file:///tmp/main.js'),/只支持本机界面/);
   }finally{await new Promise(resolve=>server.close(resolve));}
+});
+
+test('component discovery checks HTTP statuses and preserves both primary and fallback errors',async()=>{
+  const directory=mkdtempSync(join(tmpdir(),'agy-component-errors-'));
+  try{
+    assert.throws(()=>checkBundleResponse({status:502}),/HTTP 502/);
+    const combined=combineFetchErrors(Object.assign(new Error('primary boom'),{code:'ECONNRESET'}),new Error('fallback boom'));
+    assert.match(combined.message,/ECONNRESET/);
+    assert.match(combined.message,/primary boom/);
+    assert.match(combined.message,/fallback boom/);
+    assert.equal(combined.primaryError.code,'ECONNRESET');
+
+    const discover=createNativeDeclarationCache({
+      directory,
+      request:async()=>({status:503,source:'',headers:{}}),
+      parse:declaredNativeNames
+    });
+    await assert.rejects(
+      ()=>discover('https://127.0.0.1:45679',{
+        version:'2.41.0',
+        preferFallback:true,
+        fallbackFetch:async()=>{throw new Error('CDP chunk failed');}
+      }),
+      err=>/CDP chunk failed/.test(err.message)&&/HTTP 503/.test(err.message)
+    );
+  }finally{rmSync(directory,{recursive:true,force:true});}
 });

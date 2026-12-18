@@ -390,3 +390,86 @@ test('generic secret storage uses isolated agy-max-secret namespace and handles 
   assert.equal(lockedRead.available, false);
   assert.equal(lockedRead.reason, 'vault-unavailable');
 });
+
+test('Linux secret-tool charset mismatch falls back to isolated python3 PyGObject raw bytes across inspect, has, copy, and readSecret', () => {
+  const tokenText = JSON.stringify({ id_token_email: 'linux701@example.com', token: { refresh_token: '1//rt-701' } });
+  const store = new Map([
+    ['gemini\0antigravity', Buffer.from(tokenText, 'utf8')],
+    [`${SECRET_SERVICE}\0${secretTargetFor('ai-provider:p701').slice(SECRET_SERVICE.length + 1)}`, Buffer.from('sk-linux-701', 'utf8')]
+  ]);
+  const calls = [];
+  let failPrimaryPython = true;
+
+  const vault = createCredentialVault({
+    platform: 'linux',
+    wsl: false,
+    env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' },
+    runSpawn(cmd, args, opts = {}) {
+      calls.push({ cmd, args, opts });
+      if (cmd === 'secret-tool') {
+        const op = args[0];
+        if (op === 'lookup') {
+          const key = `${args[2]}\0${args[4]}`;
+          if (store.has(key)) return { status: 1, stdout: Buffer.alloc(0), stderr: 'secret-tool: secret does not contain a textual password' };
+          return { status: 1, stdout: Buffer.alloc(0), stderr: '' };
+        }
+        if (op === 'store') {
+          const key = `${args[3]}\0${args[5]}`;
+          store.set(key, Buffer.from(opts.input));
+          return { status: 0, stdout: Buffer.alloc(0), stderr: '' };
+        }
+        return { status: 1, stdout: Buffer.alloc(0), stderr: '' };
+      }
+      if (cmd === 'python3' && failPrimaryPython) {
+        failPrimaryPython = false;
+        return { status: 4, stdout: Buffer.alloc(0), stderr: '' };
+      }
+      if (cmd === 'python3' || cmd === '/usr/bin/python3') {
+        assert.equal(args[0], '-I');
+        assert.equal(args[1], '-c');
+        const key = `${args[3]}\0${args[4]}`;
+        if (!store.has(key)) return { status: 3, stdout: Buffer.alloc(0), stderr: '' };
+        return { status: 0, stdout: args[5] === '--exists' ? Buffer.alloc(0) : Buffer.from(store.get(key)), stderr: '' };
+      }
+      return { status: 1, stdout: Buffer.alloc(0), stderr: 'unexpected' };
+    }
+  });
+
+  // inspectActive retries /usr/bin/python3 when venv python3 lacks PyGObject (exit 4)
+  const inspected = vault.inspectActive();
+  assert.equal(inspected.exists, true);
+  assert.equal(inspected.email, 'linux701@example.com');
+  assert.ok(calls.some(c => c.cmd === 'python3') && calls.some(c => c.cmd === '/usr/bin/python3'));
+  assert.equal(calls[0].opts.env.LC_MESSAGES, 'C');
+
+  // saveActiveTo copies raw bytes via fallback and stores them
+  const saved = vault.saveActiveTo('acct-lin701', { expectedEmail: 'linux701@example.com' });
+  assert.equal(saved.ok, true);
+  assert.equal(saved.email, 'linux701@example.com');
+
+  // hasSaved uses --exists mode
+  assert.equal(vault.hasSaved('acct-lin701'), true);
+  assert.ok(calls.some(c => (c.cmd === 'python3' || c.cmd === '/usr/bin/python3') && c.args[5] === '--exists'));
+
+  // readSecret succeeds via fallback too
+  const secretRes = vault.readSecret('ai-provider:p701');
+  assert.equal(secretRes.ok, true);
+  assert.equal(secretRes.exists, true);
+  assert.equal(secretRes.value, 'sk-linux-701');
+
+  // Normal missing slot (empty stderr) or locked keyring (D-Bus unavailable) never spawns python3
+  const noFallbackCalls = [];
+  const strictVault = createCredentialVault({
+    platform: 'linux',
+    wsl: false,
+    env: { DBUS_SESSION_BUS_ADDRESS: 'unix:path=/run/user/1000/bus' },
+    runSpawn(cmd, args) {
+      noFallbackCalls.push(cmd);
+      if (args[4] === 'missing') return { status: 1, stdout: Buffer.alloc(0), stderr: '' };
+      return { status: 1, stdout: Buffer.alloc(0), stderr: 'Cannot autolaunch D-Bus without X11' };
+    }
+  });
+  assert.equal(strictVault.inspectSaved('missing').status, 'missing');
+  assert.equal(strictVault.readSecret('ai-provider:locked').reason, 'vault-unavailable');
+  assert.equal(noFallbackCalls.includes('python3'), false);
+});

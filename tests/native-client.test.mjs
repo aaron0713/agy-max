@@ -1057,3 +1057,40 @@ test('retrieveUserQuotaSummary prefers newest Redux snapshot and auxiliary/inter
 
   adapter.dispose();
 });
+
+test('refreshSidebarList falls back to data-testid selectors, stays inside sidebar root, and supports resetExpanded', () => {
+  const dispatched = [];
+  let outsideTouched = false;
+  const outsideSibling = {
+    memoizedState: {
+      memoizedState: { onlyShowFirstFewConvos: { outside: true } },
+      queue: { dispatch: () => { outsideTouched = true; } }
+    }
+  };
+  const sidebarChild = {
+    memoizedState: {
+      memoizedState: { onlyShowFirstFewConvos: { p1: false } },
+      queue: { dispatch: fn => dispatched.push(fn({ onlyShowFirstFewConvos: { p1: false }, keep: 1 })) }
+    }
+  };
+  const aside = { '__reactFiber$sb': { child: sidebarChild, sibling: outsideSibling } };
+  const navItems = { closest: sel => (sel === 'aside' ? aside : null) };
+  const context = vm.createContext({
+    document: {
+      querySelector: sel => (sel === '[data-testid="sidebar-navigation-items"]' ? navItems : null)
+    }
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const { refreshSidebarList } = context.__agyNativeAdapter.kit;
+
+  refreshSidebarList();
+  assert.deepEqual(JSON.parse(JSON.stringify(dispatched[0])), { onlyShowFirstFewConvos: { p1: false }, keep: 1 });
+  refreshSidebarList({ resetExpanded: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(dispatched[1])), { onlyShowFirstFewConvos: {}, keep: 1 });
+  assert.equal(outsideTouched, false);
+
+  // When sidebar root itself has no matching child state, traversal must NOT escape into root.sibling
+  aside['__reactFiber$sb'] = { child: { memoizedState: null }, sibling: outsideSibling };
+  refreshSidebarList({ resetExpanded: true });
+  assert.equal(outsideTouched, false);
+});

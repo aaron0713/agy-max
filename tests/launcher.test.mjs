@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, symlinkSync, accessSync, constants, realpathSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
@@ -19,6 +19,7 @@ import {
   readWindowsAppUserModelId,
   configureLaunchers,
   restoreLaunchers,
+  planLauncherChanges,
   resolveAntigravityExecutable,
   manualLaunchCommand,
   clearAutoRelaunchAttempt,
@@ -1900,6 +1901,30 @@ test('env a plugin contributed on the previous launch is cleared once that plugi
     const off = launch();
     assert.ok(off.includes('Remove-Item Env:HTTPS_PROXY'));
     assert.ok(!off.includes('--proxy-server='));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows shortcut discovery includes redirected OneDrive, Public, Startup, and StartMenu folders', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-win-folders-'));
+  try {
+    const plan = planLauncherChanges({
+      home: homedir(),
+      dataDir: join(root, 'data'),
+      platform: 'win32',
+      env: {
+        APPDATA: join(root, 'AppData', 'Roaming'),
+        OneDrive: join(root, 'OneDrive'),
+        PUBLIC: join(root, 'Public'),
+        PROGRAMDATA: join(root, 'ProgramData')
+      }
+    });
+    assert.ok(plan.locations.includes(join(root, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')));
+    assert.ok(plan.locations.includes(join(root, 'AppData', 'Roaming', 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'StartMenu')));
+    assert.ok(plan.locations.includes(join(root, 'OneDrive', 'Desktop')));
+    assert.ok(plan.locations.includes(join(root, 'Public', 'Desktop')));
+    assert.ok(plan.locations.includes(join(root, 'ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

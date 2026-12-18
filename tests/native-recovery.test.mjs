@@ -9,7 +9,9 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
-import {startNativeIntegration,declaredNativeNames,ensureLoopbackNoProxyEnv,isSwarmTarget,nativeSource} from '../lib/native-host.mjs';
+import {once} from 'node:events';
+import {createNativeDeclarationCache} from '../lib/native-cache.mjs';
+import {startNativeIntegration,declaredNativeNames,detectLeakedEnvProxyConfig,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource,NATIVE_BUNDLE_CHUNK_CHARS,sanitizePollError} from '../lib/native-host.mjs';
 import {interceptWorkbenchMainScript} from '../lib/workbench-resource.mjs';
 import {createSettingsStore, DEFAULT_SETTINGS} from '../lib/settings.mjs';
 import {createModuleRegistry} from '../packages/core/module-registry.mjs';
@@ -1404,4 +1406,268 @@ test('the marketplace reports effective versions and retries only failed cleanup
     assert.equal(result.ok,false); assert.equal(result.version,'2.0.0');
     assert.equal((await rpc('demo.version',1)).version,'2.0.0');
   }
+});
+
+test('fetchBundleFromPage chunks large /main.js reads without splitting UTF-16 surrogate pairs and always releases remote object', async () => {
+  const payload = `const A="😀";const B="🚀";const C=1;`;
+  let released = [];
+  const bundleObj = { status: 200, headers: { etag: '"chunk-v1"' }, source: payload };
+  const client = {
+    async send(method, params) {
+      if (method === 'Runtime.evaluate') {
+        assert.equal(params.returnByValue, false);
+        return { result: { objectId: 'obj-bundle' } };
+      }
+      if (method === 'Runtime.callFunctionOn') {
+        const fn = new Function(`return (${params.functionDeclaration});`)();
+        const args = (params.arguments || []).map(a => a.value);
+        return { result: { value: fn.apply(bundleObj, args) } };
+      }
+      if (method === 'Runtime.releaseObject') {
+        released.push(params.objectId);
+        return {};
+      }
+      return {};
+    }
+  };
+  const res = await fetchBundleFromPage(client, 'http://127.0.0.1:4500', {}, { chunked: true, chunkChars: 10 });
+  assert.equal(res.status, 200);
+  assert.equal(res.source, payload);
+  assert.equal(res.headers.etag, '"chunk-v1"');
+  assert.deepEqual(released, ['obj-bundle']);
+
+  released = [];
+  bundleObj.status = 500;
+  await assert.rejects(() => fetchBundleFromPage(client, 'http://127.0.0.1:4500', {}, { chunked: true, chunkChars: 10 }), /HTTP 500/);
+  assert.deepEqual(released, ['obj-bundle']);
+});
+
+test('stop aborts in-flight /json/list fetch and closes WSL bridge created mid-poll', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-stop-race-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12345\n');
+  const originalFetch = globalThis.fetch;
+  let aborted = false;
+  let bridgeClosed = 0;
+  const endpointStarted = Promise.withResolvers();
+  const endpointGate = Promise.withResolvers();
+  globalThis.fetch = async (_url, opts = {}) => {
+    if (opts.signal) {
+      opts.signal.addEventListener('abort', () => { aborted = true; }, { once: true });
+    }
+    throw Object.assign(new Error('direct failed'), { code: 'ECONNREFUSED' });
+  };
+  try {
+    const stop = startNativeIntegration({
+      portFile,
+      dataDir: join(dir, 'data'),
+      parseSessionData: () => ({}),
+      onStatus: () => {},
+      wsl: true,
+      createCdpBridge: () => ({
+        async endpointFor() {
+          endpointStarted.resolve();
+          await endpointGate.promise;
+          return { host: '127.0.0.1', port: 49999 };
+        },
+        rewriteTargets: list => list,
+        async close() { bridgeClosed += 1; }
+      })
+    });
+    await endpointStarted.promise;
+    const stopping = stop();
+    endpointGate.resolve();
+    await stopping;
+    assert.equal(aborted, true);
+    assert.ok(bridgeClosed >= 1, 'WSL bridge opened during poll must be closed on stop');
+  } finally {
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('local window always uses chunked fetchBundleFromPage fallback when direct readLocalBundle fails', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-local-chunked-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  writeFileSync(portFile, '54999\n');
+  const localOrigin = 'https://127.0.0.1:54998';
+  const localSource = `const LocalAlpha=1;const pad="${'a'.repeat(NATIVE_BUNDLE_CHUNK_CHARS - 20)}😀";const LocalBeta=2;`;
+  const bundleObj = { status: 200, headers: { etag: '"local-v1"' }, source: localSource };
+  const pageCalls = [];
+  let directAttempts = 0;
+  let capturedOpts = null;
+  let discoveredNames = null;
+  const baseDiscover = createNativeDeclarationCache({
+    directory: join(dir, 'cache'),
+    request: async () => {
+      directAttempts += 1;
+      throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:54998'), { code: 'ECONNREFUSED' });
+    }
+  });
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    json: async () => [{ id: 'hub-local', type: 'page', title: 'Antigravity', url: `${localOrigin}/workspace`, webSocketDebuggerUrl: 'ws://127.0.0.1:54999/devtools/page/hub-local' }]
+  }));
+  const host = startNativeIntegration({
+    dataDir: join(dir, 'data'),
+    portFile,
+    wsl: false,
+    env: {},
+    parseSessionData: () => ({}),
+    onStatus: () => {},
+    connect: async () => ({
+      socket: { readyState: 1, addEventListener() {}, close() {} },
+      onEvent() {},
+      async send(method, params = {}) {
+        pageCalls.push({ method, params });
+        if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+        if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+        if (method === 'Runtime.evaluate' && params.expression?.includes('const isHub=')) {
+          return { result: { value: { ua: 'Antigravity/2.41.0', isHub: true, title: 'Antigravity' } } };
+        }
+        if (method === 'Runtime.evaluate' && params.expression?.startsWith('fetch(')) {
+          assert.equal(params.returnByValue, false, 'local window fallback must use chunked mode');
+          return { result: { objectId: 'bundle-obj-1' } };
+        }
+        if (method === 'Runtime.callFunctionOn' && params.objectId === 'bundle-obj-1') {
+          const fn = new Function(`return (${params.functionDeclaration});`)();
+          const args = (params.arguments || []).map(a => a.value);
+          return { result: { value: fn.apply(bundleObj, args) } };
+        }
+        if (method === 'Runtime.releaseObject') return {};
+        return { result: { value: '' } };
+      }
+    }),
+    discover: async (targetOrigin, opts) => {
+      capturedOpts = opts;
+      discoveredNames = await baseDiscover(targetOrigin, opts);
+      return discoveredNames;
+    }
+  });
+  t.after(async () => {
+    await host();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  await host.ready;
+  assert.equal(directAttempts, 1);
+  assert.equal(capturedOpts?.preferFallback, undefined);
+  assert.deepEqual([...discoveredNames], ['LocalAlpha', 'pad', 'LocalBeta']);
+  assert.ok(pageCalls.filter(c => c.method === 'Runtime.callFunctionOn').length >= 3);
+  assert.ok(pageCalls.some(c => c.method === 'Runtime.releaseObject' && c.params.objectId === 'bundle-obj-1'));
+});
+
+test('sanitizePollError and detectLeakedEnvProxyConfig protect secrets and expose poll diagnostics on health()', async t => {
+  assert.equal(
+    sanitizePollError(Object.assign(new Error("ENOENT: no such file or directory, open '/Users/alice/Library/Application Support/Antigravity/DevToolsActivePort'"), { code: 'ENOENT' })),
+    'ENOENT: no such file or directory'
+  );
+  const agg = Object.assign(new TypeError('fetch failed'), {
+    cause: Object.assign(new AggregateError([Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:9222'), { code: 'ECONNREFUSED' })], ''), { code: 'ECONNREFUSED' })
+  });
+  assert.equal(sanitizePollError(agg), 'connect ECONNREFUSED 127.0.0.1:9222');
+  const leaky = new Error('Proxy error http://user:pass@127.0.0.1:7890/json/list?token=mysecret at C:\\Users\\alice\\app\\file.txt');
+  const clean = sanitizePollError(leaky);
+  assert.ok(!clean.includes('user:pass'));
+  assert.ok(!clean.includes('mysecret'));
+  assert.ok(!clean.includes('C:\\Users\\alice'));
+
+  assert.deepEqual(detectLeakedEnvProxyConfig({}), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '0', NODE_OPTIONS: '--max-old-space-size=4096' }), []);
+  assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --secret=abc' }), ['NODE_OPTIONS=--use-env-proxy', 'NODE_USE_ENV_PROXY=1']);
+
+  const dir = mkdtempSync(join(tmpdir(), 'agy-poll-diag-'));
+  const portFile = join(dir, 'DevToolsActivePort');
+  const server = createServer((req, res) => {
+    if (req.url === '/json/list') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify([]));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address();
+
+  const statuses = [];
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw Object.assign(new TypeError('fetch failed'), {
+      cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:1'), { code: 'ECONNREFUSED' })
+    });
+  });
+
+  const host = startNativeIntegration({
+    dataDir: join(dir, 'data'),
+    portFile,
+    wsl: false,
+    env: { NODE_USE_ENV_PROXY: '1', NODE_OPTIONS: '--use-env-proxy --secret=supersecret' },
+    parseSessionData: () => ({}),
+    onStatus: msg => statuses.push(msg),
+    discover: async () => []
+  });
+  t.after(async () => {
+    await host();
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  await host.ready;
+  let health = await host.health();
+  assert.equal(health.debugPortReached, false);
+  assert.match(health.lastPollError, /ENOENT/);
+  assert.ok(!health.lastPollError.includes(dir));
+  const warnings = statuses.filter(msg => msg.includes('NODE_USE_ENV_PROXY=1') && msg.includes('NODE_OPTIONS=--use-env-proxy'));
+  assert.equal(warnings.length, 1);
+  assert.ok(!warnings[0].includes('supersecret'));
+
+  writeFileSync(portFile, `${port}\n`);
+  await host.check();
+  health = await host.health();
+  assert.equal(health.debugPortReached, true);
+  assert.equal(health.lastPollError, null);
+});
+
+test('purge passes plugin storage keys as CDP arguments and checks the current origin', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-purge-keys-'));
+  const portFile = join(root, 'port');
+  writeFileSync(portFile, '12345\n');
+  const origin = 'https://127.0.0.1:5011';
+  const key = 'sample "quoted" key';
+  const plugin = join(root, 'keys');
+  fs.mkdirSync(plugin);
+  writeFileSync(join(plugin, 'module.json'), JSON.stringify({ id:'keys', version:'1.0.0', coreApi:4, serverEntry:'./service.mjs' }));
+  writeFileSync(join(plugin, 'service.mjs'), 'export function registerModule(bus){bus.on("window.purge","keys",()=>[' + JSON.stringify(key) + '])}');
+  const registry = createModuleRegistry({ home:root, dataDir:root, fetcher:null });
+  await registry.mountDev('keys',plugin);
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({json:async()=>[{id:'win',type:'page',title:'Antigravity',url:origin+'/c/demo',webSocketDebuggerUrl:'ws://127.0.0.1:12345/devtools/page/win'}]});
+  const calls = [];
+  t.after(()=>{globalThis.fetch=originalFetch;rmSync(root,{recursive:true,force:true});});
+  const stop = startNativeIntegration({
+    portFile,dataDir:root,moduleRegistryOverride:registry,onStatus(){},parseSessionData:()=>({}),discover:async()=>[],
+    connect:async()=>({
+      onEvent(){},socket:{readyState:1,addEventListener(){},close(){}},
+      async send(method,params={}){
+        calls.push({method,params});
+        if(method==='Page.getFrameTree')return {frameTree:{frame:{id:'frame'}}};
+        if(method==='Page.addScriptToEvaluateOnNewDocument')return {identifier:'script'};
+        if(params.expression==='globalThis')return {result:{objectId:'page'}};
+        return {result:{value:true}};
+      }
+    })
+  });
+  try { await stop.ready; } finally { await stop({purge:true}); }
+  const call = calls.find(c=>c.params.functionDeclaration?.includes('localStorage.removeItem'));
+  assert.equal(call.method,'Runtime.callFunctionOn');
+  assert.equal(call.params.functionDeclaration.includes(key),false);
+  const removed=[];
+  const location={origin:'https://example.invalid',pathname:'/'};
+  const run=vm.runInNewContext('('+call.params.functionDeclaration+')',{location,localStorage:{removeItem:k=>removed.push(k)}});
+  const args=call.params.arguments.map(a=>a.value);
+  await run(...args);
+  assert.deepEqual(removed,[]);
+  location.origin=origin;
+  await run(...args);
+  assert.deepEqual(removed,[key]);
+  assert.ok(calls.some(c=>c.method==='Runtime.releaseObject'&&c.params.objectId==='page'));
 });

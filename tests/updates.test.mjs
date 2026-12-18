@@ -1,12 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkForUpdates,compareVersions,githubRepository} from '../lib/updates.mjs';
+import {checkForUpdates,compareVersions,githubRepository,isPackageVersion,isSameMajorVersion} from '../lib/updates.mjs';
 import {PACKAGE_ITEMS,releaseName} from '../lib/package.mjs';
 
 test('release comparison uses version numbers and stable/prerelease ordering',()=>{
   assert.equal(compareVersions('v2.11.0','2.9.9'),1);assert.equal(compareVersions('2.11.0','2.11.0'),0);
   assert.equal(compareVersions('2.10.0','2.11.0'),-1);assert.equal(compareVersions('2.11.0','2.11.0-rc.1'),1);
   assert.equal(compareVersions('2.11.0-rc.10','2.11.0-rc.2'),1);assert.equal(compareVersions('garbage','2.11.0'),null);
+  assert.equal(isPackageVersion('1.6.1'),true);
+  assert.equal(isPackageVersion('1.6.1-rc.1'),false);
+  assert.equal(isSameMajorVersion('1.6.1','1.7.0'),true);
+  assert.equal(isSameMajorVersion('1.6.1','2.0.0'),false);
+  assert.equal(isSameMajorVersion('bad','1.7.0'),false);
 });
 
 test('unconfigured or invalid repositories make no network request',async()=>{

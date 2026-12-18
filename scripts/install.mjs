@@ -1,14 +1,23 @@
 import { accessSync, constants as fsConstants } from 'node:fs';
 import { dirname,resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installPlugin,parseLifecycleArgs,planLifecycle } from '../lib/lifecycle.mjs';
+import { installPlugin,parseLifecycleArgs,planLifecycle,installationPaths,inspectPendingInstallRecovery,recoverInterruptedInstall } from '../lib/lifecycle.mjs';
 import { isWslEnvironment } from '../lib/wsl.mjs';
 const hasStandardPosixNode=()=>['/usr/local/bin/node','/usr/bin/node','/bin/node'].some(p=>{try{accessSync(p,fsConstants.X_OK);return true;}catch{return false;}});
 const [major,minor]=process.versions.node.split('.').map(Number);
 try{
   if(major<22||major===22&&minor<13)throw Error('需要 Node.js 22.13 或更高版本');
   const args=parseLifecycleArgs(process.argv.slice(2));
-  if(args.help)console.log('Usage: install [--home <directory>] [--skip-agy-fast] [--dry-run] [--json] [--help]');
+  if(args.help)console.log('Usage: install [--home <directory>] [--skip-agy-fast] [--dry-run] [--recover] [--json] [--help]');
+  else if(args.recover){
+    const paths=installationPaths(args.home);
+    const before=inspectPendingInstallRecovery(paths);
+    if(!before.valid||before.exists&&!before.recoverable)throw Error('安装恢复记录或备份异常，请使用完整安装包覆盖修复');
+    const recovered=!args['dry-run']&&await recoverInterruptedInstall(paths,{expectedId:before.id});
+    if(!args['dry-run']&&before.needsRollback&&!recovered)throw Error('恢复未完成，请检查安装锁和备份');
+    const result={recovered,dryRun:Boolean(args['dry-run']),needsRollback:before.needsRollback};
+    console.log(args.json?JSON.stringify(result):recovered?'已恢复上次中断的安装':before.needsRollback?'待恢复':'无需恢复');
+  }
   else{
     const options={source:resolve(dirname(fileURLToPath(import.meta.url)),'..'),home:args.home,skipAgyFast:args['skip-agy-fast']};
     const result=args['dry-run']?planLifecycle(options):await installPlugin(options);

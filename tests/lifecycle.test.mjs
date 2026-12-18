@@ -7,9 +7,10 @@ import {tmpdir} from 'node:os';
 import {spawn,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {collectPackage,writePackage,encodePackage,decodePackage,validatePackage,sha256,releaseName,MAX_UPDATE_BYTES} from '../lib/package.mjs';
-import {installationPaths,installPlugin,uninstallPlugin,atomicJson,assertOwnedPath,acquireLockFile,releaseLockFile,removePathSafe,copyTreeSafe,parseLifecycleArgs,planLifecycle} from '../lib/lifecycle.mjs';
+import {installationPaths,installPlugin,uninstallPlugin,atomicJson,assertOwnedPath,acquireLockFile,releaseLockFile,removePathSafe,copyTreeSafe,parseLifecycleArgs,planLifecycle,markHostManagedSidecar,inspectPendingInstallRecovery,recoverInterruptedInstall} from '../lib/lifecycle.mjs';
 import {createSettingsStore} from '../lib/settings.mjs';
-import {runUpdateJob,updateStatus,startUpdate,mergeLoopbackNoProxy,fetchVerifiedUpdatePackage} from '../lib/update-manager.mjs';
+import {runUpdateJob,runRecoveryJob,reconcileInstallRecovery,scheduleDetachedInstallRecovery,resetDetachedInstallRecoveryAttempts,DETACHED_RECOVERY_COOLDOWN_MS,DETACHED_RECOVERY_MAX_ATTEMPTS,updateStatus,startUpdate,mergeLoopbackNoProxy,fetchVerifiedUpdatePackage} from '../lib/update-manager.mjs';
+import {waitForStartupInstallRecovery} from '../sidecars/inspector/main.mjs';
 import {serveRuntime,stopRuntimes,waitForRuntime,runtimeRecords,startParentWatchdog} from '../lib/runtime-control.mjs';
 
 const original=collectPackage(resolve('.')),stop=async()=>{};
@@ -786,4 +787,168 @@ test('update downloads cancel rejected responses without masking the original fa
     await assert.rejects(fetchVerifiedUpdatePackage(asset, '1.6.2', { fetcher }), reason);
     assert.equal(cancelled, 1);
   }
+});
+
+test('retrySyncFs and lifecycle prune tolerate transient ENOTEMPTY, EBUSY, and ENOENT errors',async()=>{
+  const {RETRYABLE_FS_CODES,RETRYABLE_RMDIR_CODES,retrySyncFs}=await import('../lib/fs-tree.mjs');
+  assert.equal(RETRYABLE_RMDIR_CODES.has('ENOTEMPTY'),true);
+  let attempts=0;
+  const val=retrySyncFs(()=>{attempts++;if(attempts<3)throw Object.assign(new Error('busy'),{code:'EBUSY'});return 'ok';},RETRYABLE_FS_CODES,3,1);
+  assert.equal(val,'ok');
+  assert.equal(attempts,3);
+  const src=readFileSync(new URL('../lib/lifecycle.mjs',import.meta.url),'utf8');
+  assert.match(src,/RETRYABLE_RMDIR_CODES\.has/);
+  assert.match(src,/error\?\.code==='ENOENT'/);
+});
+
+test('host-managed sidecar defers interrupted install recovery to detached worker with bounded retries and startup version gate',async()=>{
+  const s=sandbox();
+  const recoveryId='11111111-2222-3333-4444-555555555555';
+  let clock=1_700_000_000_000;
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const backupDir=join(s.paths.data,'backups',recoveryId,'plugin');
+    mkdirSync(backupDir,{recursive:true});
+    copyTreeSafe(s.paths.installed,backupDir);
+    writePackage(newer,s.paths.installed);
+    atomicJson(join(s.paths.data,'install-recovery.json'),{
+      id:recoveryId,
+      previous:{enabled:true},
+      hadPrevious:true,
+      replacement:'directory',
+      hadInstallation:true,
+      phase:'verifying'
+    });
+    atomicJson(join(s.paths.data,'update-state.json'),{status:'installing',version:newer.version,at:clock});
+
+    const pending=inspectPendingInstallRecovery(s.paths);
+    assert.equal(pending.exists,true);
+    assert.equal(pending.valid,true);
+    assert.equal(pending.needsRollback,true);
+
+    markHostManagedSidecar(true);
+    assert.equal(await recoverInterruptedInstall(s.paths),false);
+    assert.equal(existsSync(join(s.paths.data,'install-recovery.json')),true);
+
+    resetDetachedInstallRecoveryAttempts(s.home);
+    const launched=[];
+    const fakeLaunch=async(script,planPath)=>{
+      launched.push({script,plan:JSON.parse(readFileSync(planPath,'utf8'))});
+      return process.pid;
+    };
+    const first=await reconcileInstallRecovery(s.home,{launch:fakeLaunch,now:()=>clock});
+    assert.equal(first.scheduled,true);
+    assert.equal(launched.length,1);
+    assert.equal(launched[0].plan.kind,'recover-install');
+
+    const second=await scheduleDetachedInstallRecovery(s.home,{launch:fakeLaunch,now:()=>clock+1000});
+    assert.equal(second.scheduled,false);
+    assert.equal(second.reason,'cooldown');
+
+    markHostManagedSidecar(false);
+    const recovered=await runRecoveryJob(launched[0].plan,{stop});
+    assert.equal(recovered,true);
+    assert.equal(existsSync(join(s.paths.data,'install-recovery.json')),false);
+    assert.equal(existsSync(launched[0].plan.job),false);
+    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'),'utf8')).version,older.version);
+    assert.equal(updateStatus(s.home).status,'rolled-back');
+
+    const mismatch=await waitForStartupInstallRecovery(s.paths,{loadedVersion:newer.version,timeoutMs:50,pollIntervalMs:5});
+    assert.equal(mismatch.shouldExit,true);
+    assert.equal(mismatch.reason,'version-mismatch');
+    assert.equal(mismatch.diskVersion,older.version);
+
+    const matched=await waitForStartupInstallRecovery(s.paths,{loadedVersion:older.version,timeoutMs:50,pollIntervalMs:5});
+    assert.equal(matched.shouldExit,false);
+    assert.equal(matched.reason,'ok');
+
+    atomicJson(s.paths.config,{plugins:{'agy-max':{enabled:false}}});
+    const disabled=await waitForStartupInstallRecovery(s.paths,{loadedVersion:older.version,timeoutMs:50,pollIntervalMs:5});
+    assert.equal(disabled.shouldExit,true);
+    assert.equal(disabled.reason,'disabled');
+
+    atomicJson(join(s.paths.data,'install-recovery.json'),{
+      id:recoveryId,previous:{enabled:true},hadPrevious:true,replacement:'directory',hadInstallation:true,phase:'replacing'
+    });
+    mkdirSync(backupDir,{recursive:true});
+    copyTreeSafe(s.paths.installed,backupDir);
+    resetDetachedInstallRecoveryAttempts(s.home);
+    for(let i=0;i<DETACHED_RECOVERY_MAX_ATTEMPTS;i++){
+      clock+=DETACHED_RECOVERY_COOLDOWN_MS+1000;
+      const res=await scheduleDetachedInstallRecovery(s.home,{
+        launch:async(_s,p)=>{const pl=JSON.parse(readFileSync(p,'utf8'));removePathSafe(pl.job);return 999999;},
+        now:()=>clock
+      });
+      assert.equal(res.scheduled,true);
+      try{rmSync(join(s.paths.data,'update.lock'),{force:true});}catch{}
+    }
+    clock+=DETACHED_RECOVERY_COOLDOWN_MS+1000;
+    const limited=await scheduleDetachedInstallRecovery(s.home,{launch:fakeLaunch,now:()=>clock});
+    assert.equal(limited.scheduled,false);
+    assert.equal(limited.reason,'retry-limit');
+  }finally{
+    markHostManagedSidecar(false);
+    resetDetachedInstallRecoveryAttempts(s.home);
+    s.clean();
+  }
+});
+
+test('invalid recovery metadata never disables or replaces the installed version',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const marker=join(s.paths.data,'install-recovery.json');
+    const record={id:'11111111-2222-3333-4444-555555555555',hadPrevious:true,previous:{enabled:true},hadInstallation:true,replacement:'directory',phase:'verifying'};
+    const config=readFileSync(s.paths.config);
+    for(const value of ['{truncated',JSON.stringify(record),JSON.stringify({...record,phase:'replacing'})]){
+      writeFileSync(marker,value);
+      const result=await reconcileInstallRecovery(s.home);
+      assert.ok(result.reason);
+      assert.equal(await recoverInterruptedInstall(s.paths),false);
+      assert.deepEqual(readFileSync(s.paths.config),config);
+      assert.equal(readFileSync(marker,'utf8'),value);
+    }
+    await installPlugin({bundle:newer,home:s.home,stop});
+    assert.equal(existsSync(marker),false);
+    assert.ok(readdirSync(s.paths.data).some(name=>name.startsWith('install-recovery.invalid-')));
+  }finally{s.clean();}
+});
+
+test('recovery is durable before disabling and can run independently of the sidecar',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`
+      import {installPlugin} from './lib/lifecycle.mjs';
+      await installPlugin({source:process.cwd(),home:process.argv[1],stop:async()=>process.exit(39)});
+    `,s.home],{encoding:'utf8',timeout:20000});
+    assert.equal(result.status,39,result.stderr);
+    assert.equal(inspectPendingInstallRecovery(s.paths).phase,'preparing');
+    const enabled=()=>JSON.parse(readFileSync(s.paths.config)).plugins['agy-max'].enabled;
+    assert.equal(enabled(),false);
+    const recovery=spawnSync(process.execPath,['scripts/install.mjs','--home',s.home,'--recover','--json'],{encoding:'utf8',timeout:20000});
+    assert.equal(recovery.status,0,recovery.stderr);
+    assert.equal(JSON.parse(recovery.stdout).recovered,true);
+    assert.equal(enabled(),true);
+    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,older.version);
+    assert.equal(inspectPendingInstallRecovery(s.paths).exists,false);
+  }finally{s.clean();}
+});
+
+test('independent watcher restores the previous installation when verification process dies',async()=>{
+  const s=sandbox();
+  try{
+    await installPlugin({bundle:older,home:s.home,stop});
+    const result=spawnSync(process.execPath,['--input-type=module','-e',`
+      import {installPlugin} from './lib/lifecycle.mjs';
+      await installPlugin({source:process.cwd(),home:process.argv[1],verify:async()=>process.exit(40)});
+    `,s.home],{encoding:'utf8',timeout:30000});
+    assert.equal(result.status,40,result.stderr);
+    const deadline=Date.now()+15000;
+    while(Date.now()<deadline&&updateStatus(s.home).status!=='rolled-back')await new Promise(r=>setTimeout(r,60));
+    assert.equal(updateStatus(s.home).status,'rolled-back');
+    assert.equal(JSON.parse(readFileSync(join(s.paths.installed,'plugin.json'))).version,older.version);
+    assert.equal(JSON.parse(readFileSync(s.paths.config)).plugins['agy-max'].enabled,true);
+    assert.equal(inspectPendingInstallRecovery(s.paths).exists,false);
+  }finally{s.clean();}
 });
