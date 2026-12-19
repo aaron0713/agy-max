@@ -109,7 +109,7 @@ test('Linux antigravity-app executable and desktop entry are discovered, patched
     assert.deepEqual(created.updated, [userFile]);
     assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
     restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
-    assert.equal(existsSync(userFile), false);
+    assert.throws(() => readFileSync(userFile), { code: 'ENOENT' });
 
     // Fallback restore without launcher-state.json unpatches both names, only when Max added the flag.
     const legacyUserFile = join(userApps, 'antigravity.desktop');
