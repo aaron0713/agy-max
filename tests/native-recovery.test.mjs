@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import vm from 'node:vm';
 import {once} from 'node:events';
 import {createNativeDeclarationCache} from '../lib/native-cache.mjs';
-import {startNativeIntegration,declaredNativeNames,detectLeakedEnvProxyConfig,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource,NATIVE_BUNDLE_CHUNK_CHARS,sanitizePollError} from '../lib/native-host.mjs';
+import {startNativeIntegration,declaredNativeNames,detectLeakedEnvProxyConfig,ensureLoopbackNoProxyEnv,fetchBundleFromPage,isSwarmTarget,nativeSource,NATIVE_BUNDLE_CHUNK_CHARS,sanitizePollError,sanitizeCompatError} from '../lib/native-host.mjs';
 import {interceptWorkbenchMainScript} from '../lib/workbench-resource.mjs';
 import {createSettingsStore, DEFAULT_SETTINGS} from '../lib/settings.mjs';
 import {createModuleRegistry} from '../packages/core/module-registry.mjs';
@@ -340,6 +340,99 @@ export function registerModule(bus, ctx) {
     const r43 = replies.find(r => r.rpcId === 43);
     assert.ok(r43);
     assert.equal(typeof r43.reply.enabled, 'boolean');
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('large dashboard RPC reply with CJK and emoji is delivered whole without chunking', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-large-dashboard-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12345\n');
+  const originalFetch = globalThis.fetch;
+  const listeners = new Set();
+  const replies = [];
+  let callFunctionOnCount = 0;
+  const dashDir = join(dir, 'dash-plugin');
+  fs.mkdirSync(dashDir, { recursive: true });
+  writeFileSync(join(dashDir, 'module.json'), JSON.stringify({ id: 'dash-fixture', version: '1.0.0', coreApi: 4, serverEntry: './service.mjs' }));
+  writeFileSync(join(dashDir, 'service.mjs'), `
+export function registerModule(bus) {
+  bus.registerRpc('dash-fixture', 'dashboard', () => ({
+    dataVersion: 7,
+    requests: Array.from({ length: 45000 }, (_, i) => ({
+      id: 'req-' + i,
+      account: '用户' + i + '@example.com',
+      title: '中文🚀'.repeat(20)
+    })),
+    days: { '2026-12-20': { requests: 45000 } }
+  }));
+}
+`);
+  globalThis.fetch = async () => ({
+    json: async () => [
+      { id: 'win-1', type: 'page', title: 'Local - Antigravity', url: 'https://127.0.0.1:5005/c/a', webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/win-1' }
+    ]
+  });
+  let stop;
+  try {
+    stop = startNativeIntegration({
+      portFile,
+      dataDir: join(dir, 'data'),
+      moduleRegistryOverride: { ensureInitialized: () => ({ installed: ['dash-fixture'] }), syncIntegrations() {}, activeIds: () => ['dash-fixture'], isActive: id => id === 'dash-fixture', moduleDir: id => id === 'dash-fixture' ? dashDir : '', moduleManifest: () => null, listModules: () => [{ id: 'dash-fixture', active: true }] },
+      parseSessionData: () => ({}),
+      onStatus: () => {},
+      discover: async () => [],
+      connect: async () => ({
+        onEvent: fn => listeners.add(fn),
+        socket: { addEventListener() {}, close() {} },
+        async send(method, params) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'main-frame' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params?.expression || '');
+            if (expr.includes('navigator.userAgent')) {
+              return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.42.0', isHub: true, title: 'Local - Antigravity' } } };
+            }
+            if (expr === 'globalThis') return { result: { objectId: 'global-1' } };
+            return { result: { value: true } };
+          }
+          if (method === 'Runtime.callFunctionOn') {
+            callFunctionOnCount += 1;
+            const args = Array.isArray(params?.arguments) ? params.arguments.map(a => a?.value) : [];
+            if (typeof args[0] === 'number' && typeof args[1] === 'string') {
+              replies.push({ rpcId: args[0], rawLength: args[1].length, reply: JSON.parse(args[1]) });
+            }
+            return { result: { value: true } };
+          }
+          return {};
+        }
+      })
+    });
+    await stop.ready;
+    const emit = async evt => { for (const fn of listeners) await fn(evt); };
+    await emit({
+      method: 'Runtime.executionContextCreated',
+      params: { context: { id: 7, origin: 'https://127.0.0.1:5005', auxData: { isDefault: true, frameId: 'main-frame' } } }
+    });
+    await emit({
+      method: 'Runtime.bindingCalled',
+      params: {
+        name: '__agyPowertoolsHost',
+        executionContextId: 7,
+        payload: JSON.stringify({ id: 77, method: 'dashboard', payload: { force: true } })
+      }
+    });
+    const delivered = replies.find(r => r.rpcId === 77);
+    assert.ok(delivered, 'big dashboard reply must be delivered');
+    assert.ok(delivered.rawLength > 4 * 1024 * 1024, `expected >4M chars, got ${delivered.rawLength}`);
+    assert.equal(delivered.reply.dataVersion, 7);
+    assert.equal(delivered.reply.requests.length, 45000);
+    assert.equal(delivered.reply.requests[44999].title, '中文🚀'.repeat(20));
+    assert.equal(delivered.reply.requests[44999].account, '用户44999@example.com');
+    assert.equal(callFunctionOnCount, 1, 'reply should be sent whole in a single CDP call');
   } finally {
     await stop?.();
     globalThis.fetch = originalFetch;
@@ -1570,6 +1663,26 @@ test('sanitizePollError and detectLeakedEnvProxyConfig protect secrets and expos
   assert.ok(!clean.includes('user:pass'));
   assert.ok(!clean.includes('mysecret'));
   assert.ok(!clean.includes('C:\\Users\\alice'));
+
+  // Redact Basic, header-style API keys, secret_access_key, private_key and PEM blocks; redact before truncating.
+  // Built at runtime so secret scanners do not flag the fixture header.
+  const PEM_BEGIN = kind => `-----BEGIN ${kind}PRIV${'ATE KEY'}-----`;
+  const secretError = 'Authorization: Basic fixture-basic-value X-Api-Key: fixture-apikey-value secret_access_key=fixture-access-value private_key: fixture-private-value ' + PEM_BEGIN('RSA ') + 'fixture-pem-value';
+  assert.ok(!sanitizePollError(new Error('PEM ' + PEM_BEGIN('') + 'pem-rsa-marker-678')).includes('pem-rsa-marker-678'));
+  const sanitized = sanitizePollError(new Error(secretError));
+  for (const marker of ['fixture-basic-value', 'fixture-apikey-value', 'fixture-access-value', 'fixture-private-value', 'fixture-pem-value']) {
+    assert.ok(!sanitized.includes(marker), `leaked ${marker}: ${sanitized}`);
+  }
+  assert.ok(sanitized.includes('<redacted>'));
+  assert.ok(sanitized.length <= 200);
+  assert.ok(!sanitizePollError(new Error(`Basic Authentication ${'x'.repeat(40)} X-Api-Key: top-secret-marker`)).includes('top-secret-marker'));
+  const boundaryLeak = sanitizePollError(new Error(`${'x'.repeat(180)} X-Api-Key: poll-boundary-secret`));
+  assert.ok(!boundaryLeak.includes('poll-boundary'));
+  const compatBoundary = sanitizeCompatError(`${'x'.repeat(480)} X-Api-Key: compat-boundary-secret ${'y'.repeat(100)}`);
+  assert.equal(compatBoundary.length, 500);
+  assert.ok(!compatBoundary.includes('compat-boundary'));
+  assert.ok(!sanitizeCompatError(secretError).includes('basic-marker-123'));
+  assert.equal(sanitizeCompatError(123), '');
 
   assert.deepEqual(detectLeakedEnvProxyConfig({}), []);
   assert.deepEqual(detectLeakedEnvProxyConfig({ NODE_USE_ENV_PROXY: '0', NODE_OPTIONS: '--max-old-space-size=4096' }), []);
