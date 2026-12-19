@@ -704,8 +704,8 @@ test('WSL reveals validated paths via mounted Windows Explorer, converts drive r
     runSpawn: () => ({ status: 1, stdout: '' }),
     readProcMounts: () => mounts
   });
-  assert.deepEqual(spawned[0], { cmd: '/win/c/Windows/explorer.exe', args: ['/select,C:\\Users\\dev\\notes.md'], opts: { detached: true, stdio: 'ignore' } });
-  assert.deepEqual(spawned[1], { cmd: '/win/c/Windows/explorer.exe', args: ['C:\\'], opts: { detached: true, stdio: 'ignore' } });
+  assert.deepEqual(spawned[0], { cmd: '/win/c/Windows/explorer.exe', args: ['/select,C:\\Users\\dev\\notes.md'], opts: { detached: true, stdio: 'ignore', env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' } } });
+  assert.deepEqual(spawned[1], { cmd: '/win/c/Windows/explorer.exe', args: ['C:\\'], opts: { detached: true, stdio: 'ignore', env: { WSL_DISTRO_NAME: 'Ubuntu-24.04' } } });
 
   await assert.rejects(() => openLocalFile('file:///win/c/Users/dev/notes.md', {
     action: 'reveal',
@@ -761,4 +761,19 @@ test('WSL reveals validated paths via mounted Windows Explorer, converts drive r
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('parseWslDriveMounts ignores subdirectory 9p/drvfs mounts when locating drive roots', () => {
+  const mounts = [
+    'drvfs /work 9p rw,dirsync,noatime,aname=drvfs;path=C:\\Users\\alice\\work;uid=1000;gid=1000 0 0',
+    'drvfs /work2 9p rw,dirsync,noatime,aname=drvfs;path=C:other;uid=1000;gid=1000 0 0',
+    'drvfs /work3 9p rw,dirsync,noatime,aname=drvfs;path=C:/project;uid=1000;gid=1000 0 0',
+    'drvfs /mnt/c 9p rw,dirsync,noatime,aname=drvfs;path=C:\\;uid=1000;gid=1000 0 0',
+    'drvfs /mnt/d 9p rw,dirsync,noatime,aname=drvfs;path=D:;uid=1000;gid=1000 0 0',
+    'drvfs /mnt/e 9p rw,dirsync,noatime,aname=drvfs;path=E:/;uid=1000;gid=1000 0 0'
+  ].join('\n');
+  const drives = parseWslDriveMounts(mounts);
+  assert.equal(drives.get('c'), '/mnt/c');
+  assert.equal(drives.get('d'), '/mnt/d');
+  assert.equal(drives.get('e'), '/mnt/e');
 });
