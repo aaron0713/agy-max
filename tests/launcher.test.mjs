@@ -81,6 +81,71 @@ test('Linux desktop launcher override patches and restores cleanly in sandbox', 
   }
 });
 
+test('Linux antigravity-app executable and desktop entry are discovered, patched, and restored safely', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-linux-app-'));
+  try {
+    const appRoot = join(root, 'Antigravity');
+    const binDir = join(appRoot, 'resources', 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const exe = join(appRoot, 'antigravity-app');
+    const legacyExe = join(appRoot, 'antigravity');
+    const lsExe = join(binDir, 'language_server_linux_x64');
+    writeFileSync(exe, ''); writeFileSync(legacyExe, ''); writeFileSync(lsExe, '');
+
+    // Executable discovery: sibling rename, execPath, standard paths, legacy fallback and AppImage.
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: { ANTIGRAVITY_AGENTAPI_EXE: lsExe }, home: root, execPath: '' }), exe);
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: {}, home: root, execPath: exe }), exe);
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: {}, home: root, execPath: legacyExe }), legacyExe);
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: {}, home: root, execPath: '', exists: p => p === '/usr/bin/antigravity-app' || p === '/usr/bin/antigravity' }), '/usr/bin/antigravity-app');
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: {}, home: root, execPath: '', exists: p => p === '/usr/bin/antigravity' }), '/usr/bin/antigravity');
+    assert.equal(resolveAntigravityExecutable({ platform: 'linux', env: { APPIMAGE: '/opt/Antigravity-2.42.0.AppImage' }, home: root, execPath: exe, exists: p => p === '/opt/Antigravity-2.42.0.AppImage' }), '/opt/Antigravity-2.42.0.AppImage');
+
+    const home = join(root, 'home'), dataDir = join(root, 'data'), sysApps = join(root, 'sys-apps');
+    mkdirSync(sysApps, { recursive: true });
+    writeFileSync(join(sysApps, 'antigravity-app.desktop'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+    const created = configureLaunchers({ home, dataDir, platform: 'linux', sandbox: true, systemApplicationsDir: sysApps });
+    const userApps = join(home, '.local', 'share', 'applications');
+    const userFile = join(userApps, 'antigravity-app.desktop');
+    assert.deepEqual(created.updated, [userFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.equal(existsSync(userFile), false);
+
+    // Fallback restore without launcher-state.json unpatches both names, only when Max added the flag.
+    const legacyUserFile = join(userApps, 'antigravity.desktop');
+    const untouchedUserFile = join(userApps, 'other.desktop');
+    mkdirSync(userApps, { recursive: true });
+    writeFileSync(userFile, `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    writeFileSync(legacyUserFile, `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" --remote-debugging-port=0 %U\n`);
+    writeFileSync(untouchedUserFile, `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" %U\n`);
+    const fallbackRestored = restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.deepEqual(fallbackRestored.restored, [userFile, legacyUserFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+    assert.equal(readFileSync(legacyUserFile, 'utf8'), `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" %U\n`);
+    assert.equal(readFileSync(untouchedUserFile, 'utf8'), `[Desktop Entry]\nExec="/opt/Antigravity/antigravity" %U\n`);
+
+    // Duplicate state entries and paths outside home are ignored or deduplicated on restore.
+    const outsideFile = join(root, 'outside.desktop');
+    writeFileSync(outsideFile, '[Desktop Entry]\nExec=/x/antigravity --remote-debugging-port=0 %U\n');
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(userFile, `[Desktop Entry]\nExec="${exe}" --remote-debugging-port=0 %U\n`);
+    writeFileSync(join(dataDir, 'launcher-state.json'), JSON.stringify({
+      desktopEntries: [
+        { path: userFile, mode: 'patched' },
+        { path: userFile, mode: 'patched' },
+        { path: outsideFile, mode: 'created' }
+      ]
+    }));
+    const dedupedRestored = restoreLaunchers({ home, dataDir, platform: 'linux', sandbox: true });
+    assert.deepEqual(dedupedRestored.restored, [userFile]);
+    assert.equal(readFileSync(userFile, 'utf8'), `[Desktop Entry]\nExec="${exe}" %U\n`);
+    assert.equal(existsSync(outsideFile), true);
+    assert.equal(readFileSync(outsideFile, 'utf8'), '[Desktop Entry]\nExec=/x/antigravity --remote-debugging-port=0 %U\n');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('macOS configureLaunchers creates no duplicate Antigravity (Max).app icon and cleans up legacy wrapper apps safely', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-launcher-mac-pure-'));
   try {
@@ -638,7 +703,8 @@ test('openLocalFile dispatches platform commands and blocks runnable Windows fil
     writeFileSync(doc, '# hi', 'utf8');
     const calls = [];
     const fakeSpawn = (cmd, args, opts) => {
-      calls.push({ cmd, args, opts });
+      const { env: _env, ...restOpts } = opts;
+      calls.push({ cmd, args, opts: restOpts });
       return { unref() {} };
     };
     const fakeWinFile = { exists: () => true, stat: () => ({ isDirectory: () => false }) };
@@ -1925,6 +1991,54 @@ test('Windows shortcut discovery includes redirected OneDrive, Public, Startup, 
     assert.ok(plan.locations.includes(join(root, 'OneDrive', 'Desktop')));
     assert.ok(plan.locations.includes(join(root, 'Public', 'Desktop')));
     assert.ok(plan.locations.includes(join(root, 'ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup')));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('openLocalFile and openInExternalEditor sanitize Electron and Antigravity env vars', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-open-env-'));
+  try {
+    const file = join(root, 'notes.md');
+    const binDir = join(root, 'bin');
+    mkdirSync(binDir);
+    writeFileSync(file, '# hello\n');
+    writeFileSync(join(binDir, 'cursor'), '');
+    writeFileSync(join(binDir, 'xdg-open'), '');
+    const dirtyEnv = {
+      PATH: binDir,
+      HOME: root,
+      USER_KEEP: '1',
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_OPTIONS: '--max-old-space-size=4096',
+      ANTIGRAVITY_CSRF_TOKEN: 'csrf-fixture-token',
+      ANTIGRAVITY_SIDECAR_TOKEN: 'sidecar-fixture-token',
+      ANTIGRAVITY_LS_ADDRESS: '127.0.0.1:5000',
+      ANTIGRAVITY_AGENTAPI_EXE: join(root, 'antigravity')
+    };
+    const seen = [];
+    const fakeSpawn = (cmd, args, opts) => {
+      seen.push({ cmd, args, env: opts.env });
+      return { on() {}, unref() {} };
+    };
+
+    await openLocalFile(pathToFileURL(file).href, { platform: 'linux', env: dirtyEnv, spawnProcess: fakeSpawn });
+    await openInExternalEditor(`${pathToFileURL(file).href}#L3`, { preferred: 'cursor', platform: 'linux', env: dirtyEnv, home: root, spawnProcess: fakeSpawn });
+    await openInExternalEditor(pathToFileURL(root).href, { preferred: 'system', platform: 'linux', env: dirtyEnv, home: root, spawnProcess: fakeSpawn });
+
+    assert.equal(seen.length, 3);
+    assert.equal(seen[0].cmd, 'xdg-open');
+    assert.equal(seen[1].cmd, join(binDir, 'cursor'));
+    assert.equal(seen[2].cmd, 'xdg-open');
+    for (const call of seen) {
+      assert.equal(call.env.USER_KEEP, '1');
+      assert.equal(call.env.ELECTRON_RUN_AS_NODE, undefined);
+      assert.equal(call.env.NODE_OPTIONS, undefined);
+      assert.equal(call.env.ANTIGRAVITY_CSRF_TOKEN, undefined);
+      assert.equal(call.env.ANTIGRAVITY_SIDECAR_TOKEN, undefined);
+      assert.equal(call.env.ANTIGRAVITY_LS_ADDRESS, undefined);
+      assert.equal(call.env.ANTIGRAVITY_AGENTAPI_EXE, undefined);
+    }
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
