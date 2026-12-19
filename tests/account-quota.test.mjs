@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeQuotaGroupsByWindow } from '../lib/account-helpers.mjs';
+import { mergeQuotaGroupsByWindow, quotaGroupMeta, resolveModelQuotaGroup } from '../lib/account-helpers.mjs';
+
+test('resolveModelQuotaGroup matches Helium to the Gemini pool without confusing it with Helix or unknown models', () => {
+  const groups = [
+    { key: 'carbon', displayName: 'Gemini 4 Carbon', buckets: [] },
+    { key: 'argon', displayName: 'Gemini 4 Argon', buckets: [] },
+    { key: 'gemini', displayName: 'Gemini Models', buckets: [] }
+  ];
+  assert.equal(resolveModelQuotaGroup('Gemini Helium', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Gemini Helium (High)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helium)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helium)', [{ key: 'carbon', buckets: [] }]), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator Gemini 4 Helium Extra High', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Gemini Helix', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helix)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Carbon)', groups), 'carbon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Argon)', groups), 'argon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator', groups), 'carbon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Krypton)', groups), '');
+  assert.equal(resolveModelQuotaGroup('Gemini Krypton', groups), '');
+  assert.deepEqual(quotaGroupMeta({ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h' }] }), { key: 'gemini', shortName: 'Gemini', compactName: 'Gemini' });
+});
+
 
 test('mergeQuotaGroupsByWindow ignores expired live 5h signals while preserving valid same-cycle quota', () => {
   const now = 1_700_000_000_000;
