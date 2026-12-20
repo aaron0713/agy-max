@@ -84,8 +84,9 @@ test('account and usage helpers agree on model IDs, effort suffixes and unknown 
   const { requestQuotaPoolKey } = await import('../lib/dashboard.mjs');
   const groups = [{ key: 'carbon' }, { key: 'argon' }, { key: 'gemini' }];
   for (const [label, expected] of [
-    ['Other Pro', ''], ['External Worker', ''], ['Live Image', ''], ['Gemini 4 Krypton', ''],
-    ['gemini-pro-orchestrator-krypton', ''], ['Orchestrator (Gemini 4 Krypton)', ''],
+    ['Other Pro', ''], ['External Worker', ''], ['Live Image', ''], ['Gemini Krypton', ''],
+    ['gemini-pro-orchestrator-krypton', ''], ['Orchestrator (Krypton)', ''],
+    ['Gemini 99 Future', 'gemini'], ['Orchestrator (Gemini 4 Krypton)', 'gemini'],
     ['gemini-pro-orchestrator', 'carbon'], ['gemini-pro-orchestrator-high', 'carbon'],
     ['gemini-pro-orchestrator-helium-high', 'gemini'], ['Gemini 3.5 Flash', 'gemini'],
     ['gemini-4-argon-high', 'argon'], ['Gemini 2.5 Pro', 'gemini'], ['Nano Banana 2', 'gemini'],
