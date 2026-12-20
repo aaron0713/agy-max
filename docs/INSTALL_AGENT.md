@@ -6,7 +6,7 @@
 
 1. 确认目录内有 `plugin.json`，其中 `name` 是 `agy-max`。读取 `package.json` 获取版本。
 2. Windows 在项目目录执行 `powershell -NoProfile -ExecutionPolicy Bypass -File ./install.ps1`；macOS、Linux、WSL2 执行 `sh ./install.sh`。（注：目前主要在 macOS 上测试，Windows / Linux 尚未做严格测试。）
-3. 安装器优先使用已有 Node.js 22.13 或更高版本，再尝试 Antigravity 自带的 `agy-node`。不需要 `npm install`，发行包已包含编译后的日历组件。
+3. 安装器优先使用已有 Node.js 22.13 或更高版本，再尝试 Antigravity 自带的 `agy-node`。核心发行包可直接安装，无需运行 `npm install`。日历等功能插件可在安装后单独选装。
 4. 检查命令成功退出，并核对 `~/.gemini/config/plugins/agy-max/.agy-install.json` 的版本（若本机装有旧版 `agy-powertools`，安装器会自动停用旧版并无损继承原有设置与多账号配置）。
 5. 告知用户安装结果。如果当前客户端尚未显示入口，让用户完成当前任务后重新打开 Antigravity。不要强制关闭正在承载本次会话的客户端。
 
@@ -25,7 +25,7 @@
 3. 提醒用户完全退出 Antigravity（macOS 用 `⌘Q`）再重新打开，只刷新页面不会生效。
 4. 核心安装包不含功能插件。重开后 Max 会在后台把已装插件换成适配新核心的版本（需要能访问 GitHub）；断网时插件中心会标出「需要更新」，可在「模块」页导入离线包。新装用户在「模块」页点「一键安装推荐组合」或逐个安装。
 
-v1.4.5 和 v1.4.6 用户可在「版本与更新」直接一键升级至 v1.4.7。从 v1.4.4 或更早版本升级到 v1.4.7，请从 Releases 下载 ZIP，解压后直接覆盖安装一次。旧更新器无法校验新版文档组件。即使旧客户端在 GitHub API 限流时仍显示自动更新，也使用同一 ZIP 覆盖安装。
+v1.6.2 用户也可在面板内检查更新，直接升级到 v1.6.3。面板打不开、旧版提示缺少安装文件或更新失败时，请从 Releases 下载 ZIP 覆盖安装。若使用新版安装器时意外中断，可在解压目录运行 `node scripts/install.mjs --recover --dry-run` 检查是否有待恢复的安装，再运行 `node scripts/install.mjs --recover` 恢复。
 
 v1.4.7 已移除插件内的多账号切换入口。覆盖升级会保留本机已有账号记录。
 

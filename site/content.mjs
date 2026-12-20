@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.2 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.2.md#中文` },
+        { label: 'v1.6.3 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.3.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.2',
+          version: 'v1.6.3',
           tag: '最新',
+          title: '手机端 Claude 额度、面板恢复与 Linux 启动器',
+          highlights: [
+            '主面板无法加载时，可从提示卡检查更新。自动安装需要手动开启，同一版本不会因窗口重复报错而反复安装。',
+            '慢速 SSH 连接有更长的语言包加载时间。切换账号后，延迟返回的旧数据不会覆盖新额度。',
+            '手机互联正确显示 Claude / GPT 额度。Linux 兼容新旧启动器，卸载时保留用户对快捷方式的修改。'
+          ]
+        },
+        {
+          version: 'v1.6.2',
+          tag: '',
           title: '修复 Antigravity 2.41.1 右侧面板无法打开的问题',
           highlights: [
             '适配新版工作台，恢复主题联动、右键菜单翻译和侧栏操作。SSH 窗口刷新后仍保留远端身份。',
@@ -796,7 +806,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.2 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.2.md#english` },
+        { label: 'Full v1.6.3 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.3.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -807,8 +817,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.2',
+          version: 'v1.6.3',
           tag: 'Latest',
+          title: 'Claude quota on phones, panel recovery and Linux launchers',
+          highlights: [
+            'Check for updates from a recovery card when the main panel cannot load. Automatic installation requires opt-in.',
+            'Slow SSH connections have more time to load translations. Late quota responses no longer overwrite data after an account switch.',
+            'Mobile Link shows the correct Claude / GPT quota. Linux recognizes both launcher names and preserves your desktop entry edits on uninstall.'
+          ]
+        },
+        {
+          version: 'v1.6.2',
+          tag: '',
           title: 'Restore the Max panel on Antigravity 2.41.1',
           highlights: [
             'Restored theme integration, menu translation and sidebar actions. SSH windows retain their remote identity across reloads.',

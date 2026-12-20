@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.2 修复了 Antigravity 2.41.1 右侧面板无法打开的问题。** 若旧版面板打不开，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.2/agy-max-v1.6.2.zip) 解压后直接覆盖安装。为保留设置，请勿先卸载。[完整发布说明](docs/releases/v1.6.2.md#中文)
+**v1.6.3 修复了手机端 Claude 额度显示错误，新增面板兼容性恢复提示。** 旧版面板打不开时，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.3/agy-max-v1.6.3.zip) 解压后直接覆盖安装，保留设置和插件。请勿先卸载。[完整发布说明](docs/releases/v1.6.3.md#中文)
 
 Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
 
@@ -188,6 +188,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ---
 
 ## 更新日志
+
+### v1.6.3
+
+- 兼容性故障时可从提示卡手动更新，安装中断时尝试恢复旧版。改进慢速 SSH 连接下的语言包加载。
+- 手机互联中，Claude 模型正确显示 Claude / GPT 额度。切换账号后忽略旧账号迟到的额度数据。Helium 计入 Gemini 额度。
+- Linux 支持新旧两种启动器名称，卸载时保留用户对快捷方式的修改。WSL 能更准确地识别盘符挂载位置。
+
+[完整 v1.6.3 发布说明](docs/releases/v1.6.3.md#中文)
 
 ### v1.6.2
 
