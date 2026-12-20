@@ -2043,3 +2043,30 @@ test('openLocalFile and openInExternalEditor sanitize Electron and Antigravity e
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('Linux plan includes both names and uninstall preserves customizations to created overrides', t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-custom-desktop-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const systemApplicationsDir = join(home, 'system');
+  const options = { home, platform: 'linux', sandbox: true, systemApplicationsDir, dataDir: join(home, 'data') };
+  mkdirSync(systemApplicationsDir);
+  writeFileSync(join(systemApplicationsDir, 'antigravity-app.desktop'), 'Exec=antigravity-app %U\n');
+  const [entry] = configureLaunchers(options).updated;
+  writeFileSync(entry, readFileSync(entry, 'utf8') + 'Name=My editor\n');
+  restoreLaunchers(options);
+  assert.equal(readFileSync(entry, 'utf8'), 'Exec=antigravity-app %U\nName=My editor\n');
+  assert.ok(planLauncherChanges(options).locations.includes(entry));
+  assert.ok(planLauncherChanges(options).locations.includes(join(dirname(entry), 'antigravity.desktop')));
+});
+
+test('Linux setup leaves symlinked desktop files alone', { skip: process.platform === 'win32' }, t => {
+  const home = mkdtempSync(join(tmpdir(), 'agy-desktop-symlink-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const apps = join(home, '.local', 'share', 'applications');
+  mkdirSync(apps, { recursive: true });
+  const original = join(home, 'user-file');
+  writeFileSync(original, 'Exec=antigravity-app %U\n');
+  symlinkSync(original, join(apps, 'antigravity-app.desktop'));
+  assert.deepEqual(configureLaunchers({ home, platform: 'linux', sandbox: true }).updated, []);
+  assert.equal(readFileSync(original, 'utf8'), 'Exec=antigravity-app %U\n');
+});

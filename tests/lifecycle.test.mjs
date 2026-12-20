@@ -952,3 +952,8 @@ test('independent watcher restores the previous installation when verification p
     assert.equal(inspectPendingInstallRecovery(s.paths).exists,false);
   }finally{s.clean();}
 });
+
+test('updates reject a package missing the shared diagnostic helper before installation', () => {
+  const files = original.files.filter(file => file.path !== 'lib/sensitive-text.mjs');
+  assert.throws(() => validatePackage({ ...original, files }), /sensitive-text\.mjs/);
+});

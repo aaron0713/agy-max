@@ -1784,3 +1784,10 @@ test('purge passes plugin storage keys as CDP arguments and checks the current o
   assert.deepEqual(removed,[key]);
   assert.ok(calls.some(c=>c.method==='Runtime.releaseObject'&&c.params.objectId==='page'));
 });
+
+test('poll diagnostics also redact error metadata before limiting output', () => {
+  for (const key of ['name', 'code']) {
+    const error = Object.assign(new Error('connection failed'), { [key]: 'X-Api-Key: fixture-metadata-value' });
+    assert.doesNotMatch(sanitizePollError(error), /fixture-metadata-value/);
+  }
+});

@@ -79,3 +79,20 @@ test('mergeQuotaGroupsByWindow ignores expired live 5h signals while preserving 
   assert.deepEqual(mergeQuotaGroupsByWindow([], liveGroups, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-weekly-live'], 'expired 5h data is removed while valid weekly data is preserved');
   assert.deepEqual(mergeQuotaGroupsByWindow([], current, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-5h-current'], 'expired-only buckets are removed when live data becomes the initial base');
 });
+
+test('account and usage helpers agree on model IDs, effort suffixes and unknown providers', async () => {
+  const { requestQuotaPoolKey } = await import('../lib/dashboard.mjs');
+  const groups = [{ key: 'carbon' }, { key: 'argon' }, { key: 'gemini' }];
+  for (const [label, expected] of [
+    ['Other Pro', ''], ['External Worker', ''], ['Live Image', ''], ['Gemini 4 Krypton', ''],
+    ['gemini-pro-orchestrator-krypton', ''], ['Orchestrator (Gemini 4 Krypton)', ''],
+    ['gemini-pro-orchestrator', 'carbon'], ['gemini-pro-orchestrator-high', 'carbon'],
+    ['gemini-pro-orchestrator-helium-high', 'gemini'], ['Gemini 3.5 Flash', 'gemini'],
+    ['gemini-4-argon-high', 'argon'], ['Gemini 2.5 Pro', 'gemini'], ['Nano Banana 2', 'gemini'],
+    ['Claude Opus 5.5 (Orchestrator)', 'claude'], ['Orchestrator (Gemini 4 Carbon)', 'carbon']
+  ]) {
+    assert.equal(resolveModelQuotaGroup(label, groups), expected, label);
+    assert.equal(requestQuotaPoolKey(label, true, true, 'planner'), expected, label);
+  }
+  assert.equal(requestQuotaPoolKey('gemini-pro-orchestrator', true, true, 'execution'), 'gemini');
+});
