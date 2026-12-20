@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, symlinkSync, accessSync, constants, realpathSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, utimesSync, symlinkSync, linkSync, accessSync, constants, realpathSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -2059,7 +2059,7 @@ test('Linux plan includes both names and uninstall preserves customizations to c
   assert.ok(planLauncherChanges(options).locations.includes(join(dirname(entry), 'antigravity.desktop')));
 });
 
-test('Linux setup leaves symlinked desktop files alone', { skip: process.platform === 'win32' }, t => {
+test('Linux setup leaves symlinked and hard-linked desktop files alone', { skip: process.platform === 'win32' }, t => {
   const home = mkdtempSync(join(tmpdir(), 'agy-desktop-symlink-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const apps = join(home, '.local', 'share', 'applications');
@@ -2067,6 +2067,7 @@ test('Linux setup leaves symlinked desktop files alone', { skip: process.platfor
   const original = join(home, 'user-file');
   writeFileSync(original, 'Exec=antigravity-app %U\n');
   symlinkSync(original, join(apps, 'antigravity-app.desktop'));
+  linkSync(original, join(apps, 'antigravity.desktop'));
   assert.deepEqual(configureLaunchers({ home, platform: 'linux', sandbox: true }).updated, []);
   assert.equal(readFileSync(original, 'utf8'), 'Exec=antigravity-app %U\n');
 });
