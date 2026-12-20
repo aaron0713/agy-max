@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.2 restores the Max panel on Antigravity 2.41.1.** If the panel cannot open, [download the ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.2/agy-max-v1.6.2.zip) and install it over the existing copy. Keep the old installation in place to preserve your settings. [Release notes](docs/releases/v1.6.2.md#english)
+**v1.6.3 fixes Claude quota on phones and adds a recovery card for panel compatibility errors.** If the old panel won’t open, [download the ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.3/agy-max-v1.6.3.zip) and install over your current copy to preserve your settings and plugins. [Release notes](docs/releases/v1.6.3.md#english)
 
 Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, checkpoints and results persisted on Google Drive. Shutdown is manual by default. [Setup and runtime recovery guide (Chinese)](docs/colab-workspace.md).
 
@@ -188,6 +188,14 @@ Every setting applies live in **Antigravity Max -> Settings** and saves automati
 ---
 
 ## Changelog
+
+### v1.6.3
+
+- Use the recovery card to check for updates when the panel fails. The installer can restore the previous copy after an interruption. Slow SSH windows have more time to load translations.
+- Mobile Link now shows the Claude / GPT quota for Claude models. Switching accounts discards late quota responses. Helium uses the Gemini pool.
+- Linux recognizes both launcher names and preserves edits to desktop entries on uninstall. WSL resolves mounted drive roots more accurately.
+
+[Full v1.6.3 release notes](docs/releases/v1.6.3.md#english)
 
 ### v1.6.2
 

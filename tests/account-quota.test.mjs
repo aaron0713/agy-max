@@ -1,6 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeQuotaGroupsByWindow } from '../lib/account-helpers.mjs';
+import { mergeQuotaGroupsByWindow, quotaGroupMeta, resolveModelQuotaGroup } from '../lib/account-helpers.mjs';
+
+test('resolveModelQuotaGroup matches Helium to the Gemini pool without confusing it with Helix or unknown models', () => {
+  const groups = [
+    { key: 'carbon', displayName: 'Gemini 4 Carbon', buckets: [] },
+    { key: 'argon', displayName: 'Gemini 4 Argon', buckets: [] },
+    { key: 'gemini', displayName: 'Gemini Models', buckets: [] }
+  ];
+  assert.equal(resolveModelQuotaGroup('Gemini Helium', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Gemini Helium (High)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helium)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helium)', [{ key: 'carbon', buckets: [] }]), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator Gemini 4 Helium Extra High', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Gemini Helix', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Helix)', groups), 'gemini');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Carbon)', groups), 'carbon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Argon)', groups), 'argon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator', groups), 'carbon');
+  assert.equal(resolveModelQuotaGroup('Orchestrator (Krypton)', groups), '');
+  assert.equal(resolveModelQuotaGroup('Gemini Krypton', groups), '');
+  assert.deepEqual(quotaGroupMeta({ displayName: 'Gemini Models', buckets: [{ bucketId: 'gemini-5h' }] }), { key: 'gemini', shortName: 'Gemini', compactName: 'Gemini' });
+});
+
 
 test('mergeQuotaGroupsByWindow ignores expired live 5h signals while preserving valid same-cycle quota', () => {
   const now = 1_700_000_000_000;
@@ -56,4 +78,22 @@ test('mergeQuotaGroupsByWindow ignores expired live 5h signals while preserving 
   assert.equal(protobufUnchanged[0].buckets[0].remainingFraction, 0.8, 'a stale protobuf reset cannot replace current-cycle quota');
   assert.deepEqual(mergeQuotaGroupsByWindow([], liveGroups, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-weekly-live'], 'expired 5h data is removed while valid weekly data is preserved');
   assert.deepEqual(mergeQuotaGroupsByWindow([], current, now).flatMap(group => group.buckets).map(bucket => bucket.bucketId), ['gemini-5h-current'], 'expired-only buckets are removed when live data becomes the initial base');
+});
+
+test('account and usage helpers agree on model IDs, effort suffixes and unknown providers', async () => {
+  const { requestQuotaPoolKey } = await import('../lib/dashboard.mjs');
+  const groups = [{ key: 'carbon' }, { key: 'argon' }, { key: 'gemini' }];
+  for (const [label, expected] of [
+    ['Other Pro', ''], ['External Worker', ''], ['Live Image', ''], ['Gemini Krypton', ''],
+    ['gemini-pro-orchestrator-krypton', ''], ['Orchestrator (Krypton)', ''],
+    ['Gemini 99 Future', 'gemini'], ['Orchestrator (Gemini 4 Krypton)', 'gemini'],
+    ['gemini-pro-orchestrator', 'carbon'], ['gemini-pro-orchestrator-high', 'carbon'],
+    ['gemini-pro-orchestrator-helium-high', 'gemini'], ['Gemini 3.5 Flash', 'gemini'],
+    ['gemini-4-argon-high', 'argon'], ['Gemini 2.5 Pro', 'gemini'], ['Nano Banana 2', 'gemini'],
+    ['Claude Opus 5.5 (Orchestrator)', 'claude'], ['Orchestrator (Gemini 4 Carbon)', 'carbon']
+  ]) {
+    assert.equal(resolveModelQuotaGroup(label, groups), expected, label);
+    assert.equal(requestQuotaPoolKey(label, true, true, 'planner'), expected, label);
+  }
+  assert.equal(requestQuotaPoolKey('gemini-pro-orchestrator', true, true, 'execution'), 'gemini');
 });

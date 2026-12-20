@@ -11,7 +11,7 @@ import { createSettingsStore, DEFAULT_SETTINGS, registerPluginSettings } from '.
 import { nativeSource } from '../lib/native-host.mjs';
 import { createPairingManager } from '../lib/mobile-link/pairing.mjs';
 import { createFileBridge } from '../lib/mobile-link/file-bridge.mjs';
-import { createSessionBridge, extractReplySuggestions, stepsToChatItems } from '../lib/mobile-link/session-bridge.mjs';
+import { createSessionBridge, extractReplySuggestions, normalizeQuota, stepsToChatItems } from '../lib/mobile-link/session-bridge.mjs';
 import { createMobileLinkController, registerModule as registerMobileLink } from '../lib/mobile-link/service.mjs';
 import { PLUGIN_SETTINGS as MOBILE_LINK_SETTINGS } from '../lib/mobile-link/settings.mjs';
 
@@ -661,4 +661,29 @@ test('subagent session caches evict least-recently-used sessions to stay bounded
   } finally {
     bridge.dispose();
   }
+});
+
+test('phone quota picks the Claude and GPT pool for Claude models like the desktop panel does', () => {
+  const now = Date.UTC(2026, 11, 20);
+  const raw = {
+    ok: true,
+    fetchedAtMs: now,
+    account: { email: 'a@example.test' },
+    groups: [
+      { id: 'gemini', displayName: 'Gemini Models', description: 'Models within this group: Gemini 4 Carbon, Gemini 4 Neon, Orchestrator', models: ['Gemini 4 Carbon', 'Gemini 4 Neon', 'Orchestrator'], buckets: [
+        { bucketId: 'gemini-weekly', window: 'weekly', minutes: 10080, left: 40, resets: now + 3e8 },
+        { bucketId: 'gemini-5h', window: '5h', minutes: 300, left: 70, resets: now + 1e7 }
+      ] },
+      { id: '3p', displayName: 'Claude and GPT models', description: '', models: [], buckets: [
+        { bucketId: '3p-weekly', window: 'weekly', minutes: 10080, left: 100, resets: null },
+        { bucketId: '3p-5h', window: '5h', minutes: 300, left: 100, resets: null }
+      ] }
+    ]
+  };
+  const names = meta => normalizeQuota(raw, { ...meta, now }).accounts[0].windows.map(w => `${w.name}:${w.left}`);
+  for (const modelLabel of ['Claude Opus 5.5 (Orchestrator)', 'Fable 5.2', 'Claude Opus 5.5 (High)', 'GPT-OSS 120B (Medium)']) {
+    assert.deepEqual(names({ modelLabel, modelId: 'MODEL_X' }), ['Claude and GPT:100', 'Claude and GPT:100'], modelLabel);
+  }
+  assert.deepEqual(names({ modelLabel: 'Gemini 4 Neon', modelId: 'MODEL_Y' }), ['Gemini:40', 'Gemini:70']);
+  assert.deepEqual(names({ modelLabel: '', modelId: 'claude-opus-5-5-high' }), ['Claude and GPT:100', 'Claude and GPT:100']);
 });

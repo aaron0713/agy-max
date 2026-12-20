@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { annotateCacheAnomalies, dateRange, isAuxiliaryRequest, isTransientEligibilityError, modelIdentity, resolveWeeklyQuotaWindow, summarizeRequests, subscriptionIdentity, distributionModels, timestampToMs, trackStall, classifyRetryReason, newErrorSince } from '../lib/dashboard.mjs';
+import { annotateCacheAnomalies, dateRange, isAuxiliaryRequest, isTransientEligibilityError, modelIdentity, requestQuotaPoolKey, resolveWeeklyQuotaWindow, summarizeRequests, subscriptionIdentity, distributionModels, timestampToMs, trackStall, classifyRetryReason, newErrorSince } from '../lib/dashboard.mjs';
 test('calendar ranges use local midnight and a Monday week boundary',()=>{
  const now=+new Date(2026,10,13,12,30),midnight=+new Date(2026,10,13);
  assert.deepEqual(dateRange('today',now),{start:midnight,end:now});
@@ -56,6 +56,21 @@ test('membership style uses explicit native tier identity and never guesses Ultr
  assert.equal(subscriptionIdentity({name:'Google AI Ultra',id:'g1-ultra-tier',upgradeSubscriptionText:'You are subscribed to the best Google AI plan'}).multiplier,20);
  assert.deepEqual(subscriptionIdentity({name:'Google AI Next\n  Frontier',id:'g1-someday-tier'}),{family:'unknown',multiplier:null,style:'unknown',label:'Google AI Next Frontier',id:'g1-someday-tier'});
  assert.deepEqual(modelIdentity('nano-banana-3'),{id:'gemini-nano-banana-3',effort:''});
+});
+
+test('model identity and quota pools recognize Helium separately from Helix and do not misassign unknown Orchestrator models',()=>{
+ assert.deepEqual(modelIdentity('Orchestrator (Helium)'),{id:'gemini-pro-orchestrator-helium',effort:''});
+ assert.deepEqual(modelIdentity('Orchestrator Gemini 4 Helium Extra High'),{id:'gemini-pro-orchestrator-helium',effort:'xhigh'});
+ assert.deepEqual(modelIdentity('Gemini Helium (XHigh)'),{id:'gemini-helium',effort:'xhigh'});
+ assert.deepEqual(modelIdentity('Gemini Helix (XHigh)'),{id:'gemini-helix',effort:'xhigh'});
+ assert.equal(requestQuotaPoolKey('Orchestrator (Helium)',false,true,'planner'),'gemini');
+ assert.equal(requestQuotaPoolKey('Orchestrator (Helium)',false,true,'execution'),'gemini');
+ assert.equal(requestQuotaPoolKey('Gemini Helium',false,true),'gemini');
+ assert.equal(requestQuotaPoolKey('Orchestrator (Helix)',false,true,'planner'),'gemini');
+ assert.equal(requestQuotaPoolKey('Orchestrator (Carbon)',false,true,'planner'),'carbon');
+ assert.equal(requestQuotaPoolKey('Orchestrator (Krypton)',false,true,'planner'),'');
+ assert.equal(requestQuotaPoolKey('Orchestrator',false,true,'planner'),'carbon');
+ assert.equal(requestQuotaPoolKey('Orchestrator',false,false,'planner'),'gemini');
 });
 
 test('empty custom dates do not start at the Unix epoch and reversed dates are inclusive',()=>{

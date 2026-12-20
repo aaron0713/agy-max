@@ -398,6 +398,43 @@ test('zero-binding compat fallback notice renders, toggles diagnostics, copies, 
   assert.equal(body.children.length, 0);
 });
 
+test('compat fallback notice redacts credentials from diagnostic error text', async () => {
+  const { body, document } = createFakeDom();
+  let copiedText = '';
+  const origin = 'https://127.0.0.1:5000';
+  const globals = {
+    location: { origin },
+    document,
+    navigator: { clipboard: { writeText: async text => { copiedText = text; } } },
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    URL
+  };
+  globals.window = globals;
+  globals.top = globals;
+  globals.globalThis = globals;
+  const ctx = vm.createContext(globals);
+  const secret = 'compat-fixture-secret';
+  vm.runInContext(compatNoticeExpression({
+    pluginVersion: '1.6.1',
+    clientVersion: '2.42.0',
+    compatibilityError: `Authorization: Basic ${secret} X-Api-Key: ${secret} secret_access_key=${secret} private_key: ${secret}`,
+    language: 'en'
+  }, { origin }), ctx);
+  const card = body.findByTestId('agy-compat-fallback-notice');
+  card.findByTestId('agy-compat-notice-diag-toggle').click();
+  const errBox = card.findByTestId('agy-compat-notice-error');
+  assert.ok(errBox.textContent.includes('<redacted>'));
+  assert.ok(!errBox.textContent.includes(secret));
+  card.findByTestId('agy-compat-notice-copy-diag').click();
+  await new Promise(r => setTimeout(r, 10));
+  assert.ok(copiedText.includes('<redacted>'));
+  assert.ok(!copiedText.includes(secret));
+  vm.runInContext(disposeCompatNoticeExpression({ origin }), ctx);
+});
+
 test('startNativeIntegration pushes compat notice on native.compatBlocked without CDP storms and disposes on recovery and stop', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-compat-notice-host-'));
   const portFile = join(dir, 'port');
