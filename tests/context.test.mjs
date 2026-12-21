@@ -6,11 +6,18 @@ test('provider usage replaces the inflated local estimate from the same generati
  assert.equal(c.categories.reduce((n,g)=>n+g.tokens,0),256000);assert.equal(c.categories.filter(g=>g.key!=='free').reduce((n,g)=>n+g.tokens,0),248366);
  assert.ok(c.categories.every(g=>g.percent<=100));assert.ok(c.categories.filter(g=>g.key!=='free').every(g=>g.estimated));
 });
-test('inconsistent or missing capacity stays unknown instead of displaying a fabricated percentage',()=>{
- const estimated=contextSnapshot({context:{usedTokens:312886,maxTokens:256000,categories}});
- assert.equal(estimated.maxTokens,null);assert.equal(estimated.usedPercent,null);assert.equal(estimated.reportedMaxTokens,256000);
- const mismatch=contextSnapshot({providerInputTokens:300000,context:{usedTokens:312886,maxTokens:256000,categories}});
- assert.equal(mismatch.usedTokens,300000);assert.equal(mismatch.usedPercent,null);
+test('usage above the reported ceiling reads over 100% while a missing or wrong fallback capacity stays unknown',()=>{
+ // The reported limit is the auto-compaction ceiling: a turn may run past it, so the ceiling stays and usage reads above 100%.
+ const over=contextSnapshot({context:{usedTokens:312886,maxTokens:256000,categories}});
+ assert.equal(over.maxTokens,256000);assert.equal(over.usedPercent,122.2);assert.equal(over.freePercent,0);assert.equal(over.reportedMaxTokens,256000);
+ assert.equal(over.categories.at(-1).key,'free');assert.equal(over.categories.at(-1).tokens,0);
+ const actual=contextSnapshot({providerInputTokens:300000,context:{usedTokens:312886,maxTokens:256000,categories}});
+ assert.equal(actual.usedTokens,300000);assert.equal(actual.usedPercent,117.2);
+ // The built-in fallback is no report: usage above it means the fallback is wrong, so capacity stays unknown.
+ const wrongFallback=contextSnapshot({modelName:'Gemini Neon (High)',context:{usedTokens:600000,categories}});
+ assert.equal(wrongFallback.maxTokens,null);assert.equal(wrongFallback.usedPercent,null);
+ const perModel=modelContexts([{modelName:'Gemini Carbon (High)',context:{usedTokens:900000,maxTokens:786432}}]);
+ assert.equal(perModel.models[0].maxTokens,786432);assert.equal(perModel.models[0].usedPercent,114.4);
  assert.equal(contextSnapshot({providerInputTokens:100}).usedPercent,null);const zero=contextSnapshot({providerInputTokens:100,context:{maxTokens:1000,categories:[{tokens:0}]}});assert.equal(zero.categories[0].tokens,100);assert.equal(zero.categories[0].estimated,false);
  const fallback=contextSnapshot(null,1000);assert.equal(fallback.usedTokens,1000);assert.equal(fallback.source,'transcript');
 });
@@ -135,4 +142,10 @@ test('Gemini Neon aliases fall back to 512K context capacity when unreported whi
  const mc=modelContexts([{modelName:'Gemini 4 Neon (XHigh)',providerInputTokens:131072}],[]);
  assert.equal(mc.models[0].maxTokens,524288);
  assert.equal(mc.models[0].usedPercent,25);
+});
+
+test('model ids from the 2.42 catalog resolve to names when a record carries only the id',async()=>{
+ const{knownModelName}=await import('../lib/database.mjs');
+ for(const[id,name]of[[1556,'Gemini Helium (High)'],[1557,'Gemini Helium (Medium)'],[1558,'Gemini Helium (Low)'],[1559,'Gemini Helium (XHigh)'],[1534,'Gemini Neon (Low)'],[1667,'Orchestrator (Carbon)']])assert.equal(knownModelName(id),name);
+ assert.equal(knownModelName(999999),'');
 });
