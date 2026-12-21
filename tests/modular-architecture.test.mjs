@@ -771,6 +771,11 @@ test('native-panels keeps Accounts & Quota out of the page tab bar and resolves 
   const panelCss = headStyles.find(el => el?.dataset && 'agyPanelStyle' in el.dataset)?.textContent || '';
   assert.match(panelCss, /\.pt-page\{position:relative;[^}]*overflow:hidden/, '.pt-page must be a non-scrolling positioning containing block');
   assert.match(panelCss, /\.pt-page-scroll\{[^}]*overflow:auto/, '.pt-page-scroll must handle vertical scrolling');
+  assert.match(panelCss, /\.pt-header-shell\{[^}]*flex:none/, '.pt-header-shell must dock above the scrolling body');
+  assert.match(panelCss, /\.pt-body-scroll\{[^}]*overflow:auto/, '.pt-body-scroll must scroll cards below the header without overlapping it');
+  assert.doesNotMatch(panelCss, /\.pt-header\{[^}]*position:sticky/, '.pt-header must not float over scrolled cards with sticky positioning');
+  assert.ok(findNodes(pageTree, n => n.props?.className === 'pt-header-shell').length === 1, 'Page must dock header inside .pt-header-shell');
+  assert.ok(findNodes(pageTree, n => n.props?.className === 'pt-body-scroll').length === 1, 'Page must isolate body cards inside .pt-body-scroll');
   const mediaRule = panelCss.match(/@media\(max-width:820px\)\{[\s\S]*?\}\}/)?.[0] || '';
   const containerRule = panelCss.match(/@container pt-page \(max-width:800px\)\{[\s\S]*?\}\}/)?.[0] || '';
   assert.ok(mediaRule && containerRule, 'narrow companion drawer rules must exist');

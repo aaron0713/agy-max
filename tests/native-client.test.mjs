@@ -1094,3 +1094,31 @@ test('refreshSidebarList falls back to data-testid selectors, stays inside sideb
   refreshSidebarList({ resetExpanded: true });
   assert.equal(outsideTouched, false);
 });
+
+test('sharedLookups answers repeated page lookups once per pass and returns exactly what unshared reads return',()=>{
+  let state={conversationId:'mounted',status:2,turns:[{startStepIndex:3}],executorMetadata:{terminationReason:0}};
+  const value={cascadeContext:{state:{agentStateProvider:{getState:()=>state}}}};
+  let walks=0,queries=0,mounted=true;
+  const input={'__reactFiber$fixture':{tag:10,type:{},get memoizedProps(){walks++;return {value};},return:null}};
+  const context=vm.createContext({document:{
+    querySelector:()=>{queries++;return mounted?input:{};},
+    querySelectorAll:selector=>{queries++;return mounted&&/Message input|model-selector-trigger/.test(selector)?[input]:[];}
+  }});
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js',import.meta.url),'utf8'),context);
+  const {executionState,sharedLookups,kit}=context.__agyNativeAdapter;
+  assert.equal(kit.sharedLookups,sharedLookups);
+  const ids=['mounted',...Array.from({length:40},(_,index)=>`side-${index}`)];
+  const read=()=>JSON.stringify(ids.map(id=>executionState(id)));
+  const plain=read(),plainCost={walks,queries};
+  assert.ok(plain.includes('"conversationId":"mounted","status":2'));
+  walks=0;queries=0;
+  const shared=sharedLookups(()=>sharedLookups(read)),sharedCost={walks,queries};
+  assert.equal(shared,plain);
+  assert.ok(sharedCost.walks*10<plainCost.walks&&sharedCost.queries*10<plainCost.queries,JSON.stringify({sharedCost,plainCost}));
+  // Live state is never cached, only where it was found.
+  assert.equal(sharedLookups(()=>{const before=executionState('mounted').status;state={...state,status:1};return [before,executionState('mounted').status];}).join(),'2,1');
+  // Nothing outlives a pass, not even one that throws: the next read sees the page as it is now.
+  assert.throws(()=>sharedLookups(()=>{executionState('mounted');throw new Error('boom');}),/boom/);
+  mounted=false;
+  assert.equal(executionState('mounted'),null);
+});
