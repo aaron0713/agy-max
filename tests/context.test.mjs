@@ -16,17 +16,21 @@ test('inconsistent or missing capacity stays unknown instead of displaying a fab
 });
 
 test('modelContexts tracks Orchestrator planner and execution models, short names, and compactions',()=>{
- assert.equal(shortModelName('Gemini 4 Carbon (High)'),'Carbon');
- assert.equal(shortModelName('Gemini 4 Hydrogen (High)'),'Hydrogen');
+ for(const name of ['Neon','Carbon','Argon','Hydrogen','Helium']){
+  assert.equal(shortModelName(`Gemini 4 ${name} (High)`),name);
+  assert.equal(shortModelName(`Gemini ${name} (High)`),name);
+  assert.equal(shortModelName(`gemini-${name.toLowerCase()}-low`),name);
+ }
  assert.equal(shortModelName('gemini-3.8-flash-n'),'3.8 Flash');
  const orchestrator=modelContexts([
   {modelName:'Gemini 4 Carbon (High)',role:'planner',providerInputTokens:295000,context:{maxTokens:512000}},
   {modelName:'Gemini 4 Hydrogen (High)',role:'execution',providerInputTokens:480000,context:{maxTokens:512000}},
-  {modelName:'Gemini 4 Hydrogen (High)',role:'execution',providerInputTokens:217000,context:{maxTokens:512000}}
+  {modelName:'Gemini Hydrogen (High)',role:'execution',providerInputTokens:217000,context:{maxTokens:512000}}
  ],[564]);
  assert.equal(orchestrator.hasOrchestrator,true);
  assert.equal(orchestrator.compactions,1);
  assert.equal(orchestrator.models.length,2);
+ assert.equal(orchestrator.models[1].usedTokens,217000);
  assert.equal(orchestrator.models[0].role,'planner');assert.equal(orchestrator.models[0].shortName,'Carbon');assert.equal(orchestrator.models[0].isCurrent,false);
  assert.equal(orchestrator.models[1].role,'execution');assert.equal(orchestrator.models[1].shortName,'Hydrogen');assert.equal(orchestrator.models[1].isCurrent,true);assert.equal(orchestrator.models[1].compactions,1);
 
@@ -97,13 +101,17 @@ test('compactGeneration projects post-compaction tokens immediately after CHECKP
  assert.equal(resumed,postGen);
 });
 
-test('Gemini 4 Neon falls back to 512K context capacity when unreported while honoring server-reported caps',()=>{
+test('Gemini Neon aliases fall back to 512K context capacity when unreported while honoring server-reported caps',()=>{
  assert.equal(GEMINI_4_NEON_CONTEXT_TOKENS,524288);
  assert.equal(knownModelContextTokens('Gemini 4 Neon (XHigh)'),524288);
  assert.equal(knownModelContextTokens('gemini-4-neon-low'),524288);
  assert.equal(knownModelContextTokens('google/gemini-4-neon'),524288);
  assert.equal(knownModelContextTokens('gemini-4-neon-trial'),524288);
  assert.equal(knownModelContextTokens('gemini-4-neon-worker-agy'),524288);
+ assert.equal(knownModelContextTokens('gemini-neon-low'),524288);
+ assert.equal(knownModelContextTokens('google/gemini-neon-xhigh'),524288);
+ assert.equal(knownModelContextTokens('gemini-neon-unknown'),null);
+ assert.equal(knownModelContextTokens('Gemini Neon (Orchestrator)'),null);
  assert.equal(knownModelContextTokens('Orchestrator (Neon)'),null);
  assert.equal(knownModelContextTokens('Gemini 4 Carbon (High)'),null);
 
@@ -120,7 +128,7 @@ test('Gemini 4 Neon falls back to 512K context capacity when unreported while ho
  assert.equal(overflow.maxTokens,null);
  assert.equal(overflow.usedPercent,null);
 
- const serverReported=contextSnapshot({modelName:'Gemini 4 Neon (XHigh)',providerInputTokens:583000,context:{maxTokens:786432}});
+ const serverReported=contextSnapshot({modelName:'Gemini Neon (XHigh)',providerInputTokens:583000,context:{maxTokens:786432}});
  assert.equal(serverReported.maxTokens,786432);
  assert.equal(serverReported.reportedMaxTokens,786432);
 

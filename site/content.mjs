@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.3 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.3.md#中文` },
+        { label: 'v1.6.4 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.4.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.3',
+          version: 'v1.6.4',
           tag: '最新',
+          title: '手机互联、远程会话与面板恢复',
+          highlights: [
+            '修复手机中继误报和路径延迟显示。管理页顶部导航不再遮挡图表。',
+            '识别 Remote Control 和分屏会话。没有本地记录时，核心可从当前窗口的快照统计用量。',
+            '合并部分 Gemini 新旧模型名称，缓存写入计入输入量。'
+          ]
+        },
+        {
+          version: 'v1.6.3',
+          tag: '',
           title: '手机端 Claude 额度、面板恢复与 Linux 启动器',
           highlights: [
             '主面板无法加载时，可从提示卡检查更新。自动安装需要手动开启，同一版本不会因窗口重复报错而反复安装。',
@@ -806,7 +816,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.3 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.3.md#english` },
+        { label: 'Full v1.6.4 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.4.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -817,8 +827,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.3',
+          version: 'v1.6.4',
           tag: 'Latest',
+          title: 'Mobile Link, Remote Control and panel recovery',
+          highlights: [
+            'Relay status and latency follow live updates. The management header no longer covers charts.',
+            'Max recognizes remote and split conversations and can use a window snapshot when no local records exist.',
+            'Gemini aliases share usage totals and cache writes count toward input.'
+          ]
+        },
+        {
+          version: 'v1.6.3',
+          tag: '',
           title: 'Claude quota on phones, panel recovery and Linux launchers',
           highlights: [
             'Check for updates from a recovery card when the main panel cannot load. Automatic installation requires opt-in.',

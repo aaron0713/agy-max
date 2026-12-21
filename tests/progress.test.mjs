@@ -193,6 +193,26 @@ test('readProgress reports subagent, background, and woken live phases accuratel
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 
+test('missing or non-file task lists do not override progress or leave stale timestamps', context => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-progress-file-'));
+  context.after(() => rmSync(dir, {recursive:true, force:true}));
+  const errors = [];
+  const read = () => readProgress(dir, 'conv', [], [], Date.now(), null, null, {
+    onTaskReadError: error => errors.push(error)
+  });
+  assert.equal(read().source, '');
+  assert.equal(errors.length, 0);
+  const path = join(dir, 'brain', 'conv', 'task.md');
+  mkdirSync(path, {recursive:true});
+  assert.equal(read().source, '');
+  assert.equal(errors.length, 1);
+  rmSync(path, {recursive:true});
+  writeFileSync(path, '- [x] Ready');
+  const result = read();
+  assert.equal(result.updatedAtMs, statSync(path).mtimeMs);
+  assert.deepEqual(result.tasks, [{title:'Ready', status:'complete'}]);
+});
+
 test('native update_steps checklist is parsed and wins over task.md only when more recent',()=>{
   const dir=mkdtempSync(join(tmpdir(),'agy-native-steps-'));
   try{

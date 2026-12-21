@@ -179,6 +179,7 @@ if (isMain()) {
         healthy: health.healthy,
         sidecarReady: true,
         compatibilityError: health.compatibilityError || '',
+        needsReload: health.needsReload === true,
         clientVersion: health.clientVersion || '',
         connected: Boolean(health.connected),
         enabled: current.enabled !== false,
