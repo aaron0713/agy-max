@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,symlinkSync,utimesSync,lstatSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,existsSync,readdirSync,rmSync,symlinkSync,utimesSync,lstatSync,realpathSync} from 'node:fs';
 import {createServer} from 'node:http';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -956,4 +956,94 @@ test('independent watcher restores the previous installation when verification p
 test('updates reject a package missing the shared diagnostic helper before installation', () => {
   const files = original.files.filter(file => file.path !== 'lib/sensitive-text.mjs');
   assert.throws(() => validatePackage({ ...original, files }), /sensitive-text\.mjs/);
+});
+
+
+test('install and uninstall work when the home directory is a symlink', async () => {
+  const root=mkdtempSync(join(tmpdir(),'agy-home-link-'));const linkType=process.platform==='win32'?'junction':'dir';
+  try{
+    const realHome=join(root,'real-home'),homeLink=join(root,'home-link');
+    mkdirSync(join(realHome,'.gemini','config'),{recursive:true});
+    atomicJson(join(realHome,'.gemini','config','config.json'),{plugins:{other:{enabled:true}}});
+    symlinkSync(realHome,homeLink,linkType);
+    const paths=installationPaths(homeLink);
+    assert.equal(paths.home,realpathSync.native(realHome));
+    assert.equal(paths.root,join(paths.home,'.gemini'));
+    await installPlugin({bundle:original,home:homeLink,stop});
+    assert.ok(existsSync(join(realHome,'.gemini','config','plugins','agy-max','plugin.json')));
+    const ledger=join(paths.brain,'rc~host~42','scratch','.agy-img-compact');
+    mkdirSync(ledger,{recursive:true});writeFileSync(join(ledger,'proof.json'),'{}');
+    const removed=await uninstallPlugin({home:homeLink,stop});
+    assert.equal(removed.removed,true);
+    assert.equal(existsSync(ledger),false);
+    assert.equal(lstatSync(homeLink).isSymbolicLink(),true);
+    assert.equal(existsSync(join(realHome,'.gemini','config','plugins','agy-max')),false);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('install and uninstall work when .gemini is a symlink and still reject nested links', async () => {
+  const root=mkdtempSync(join(tmpdir(),'agy-gemini-link-'));const linkType=process.platform==='win32'?'junction':'dir';
+  try{
+    const home=join(root,'home'),realGemini=join(root,'real-gemini');
+    mkdirSync(home);mkdirSync(join(realGemini,'config'),{recursive:true});
+    atomicJson(join(realGemini,'config','config.json'),{plugins:{other:{enabled:true}}});
+    symlinkSync(realGemini,join(home,'.gemini'),linkType);
+    const paths=installationPaths(home);
+    assert.equal(paths.root,realpathSync.native(realGemini));
+    await installPlugin({bundle:original,home,stop});
+    assert.ok(existsSync(join(realGemini,'config','plugins','agy-max','plugin.json')));
+    const external=join(root,'external');mkdirSync(external);
+    const nestedPlugin=join(paths.installed,'nested-link');
+    symlinkSync(external,nestedPlugin,linkType);
+    await assert.rejects(()=>uninstallPlugin({home,stop}),/符号链接/);
+    assert.deepEqual(readdirSync(external),[]);
+    removePathSafe(nestedPlugin);
+    const nestedData=join(paths.data,'runtime');
+    symlinkSync(external,nestedData,linkType);
+    await assert.rejects(()=>uninstallPlugin({home,stop}),/符号链接/);
+    assert.deepEqual(readdirSync(external),[]);
+    removePathSafe(nestedData);
+    await uninstallPlugin({home,stop});
+    assert.equal(existsSync(join(realGemini,'config','plugins','agy-max')),false);
+    assert.equal(lstatSync(join(home,'.gemini')).isSymbolicLink(),true);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('install and uninstall work when .gemini/antigravity is a symlink', async () => {
+  const root=mkdtempSync(join(tmpdir(),'agy-app-link-'));const linkType=process.platform==='win32'?'junction':'dir';
+  try{
+    const home=join(root,'home'),gemini=join(home,'.gemini'),realApp=join(root,'real-antigravity');
+    mkdirSync(join(gemini,'config'),{recursive:true});mkdirSync(realApp);
+    atomicJson(join(gemini,'config','config.json'),{plugins:{other:{enabled:true}}});
+    symlinkSync(realApp,join(gemini,'antigravity'),linkType);
+    const paths=installationPaths(home);
+    assert.equal(paths.app,realpathSync.native(realApp));
+    assert.equal(paths.data,join(paths.app,'plugin_data','agy-max'));
+    await installPlugin({bundle:original,home,stop});
+    assert.ok(existsSync(paths.data));
+    mkdirSync(paths.sidecars,{recursive:true});writeFileSync(join(paths.sidecars,'sidecar.log'),'x');
+    const brainLedger=join(paths.brain,'chat','scratch','.agy-doc-compact');
+    mkdirSync(brainLedger,{recursive:true});writeFileSync(join(brainLedger,'proof.json'),'{}');
+    await uninstallPlugin({home,stop});
+    assert.equal(existsSync(paths.data),false);
+    assert.equal(existsSync(paths.sidecars),false);
+    assert.equal(existsSync(brainLedger),false);
+    assert.equal(existsSync(join(gemini,'config','plugins','agy-max')),false);
+    assert.equal(lstatSync(join(gemini,'antigravity')).isSymbolicLink(),true);
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+test('directory links at allowed entries reject overlapping or invalid targets', () => {
+  const root=mkdtempSync(join(tmpdir(),'agy-link-overlap-'));const linkType=process.platform==='win32'?'junction':'dir';
+  try{
+    const home=join(root,'home');mkdirSync(home);
+    symlinkSync(home,join(home,'.gemini'),linkType);
+    assert.throws(()=>installationPaths(home),/目标目录重叠/);
+    const home2=join(root,'home2');mkdirSync(join(home2,'.gemini','config'),{recursive:true});
+    atomicJson(join(home2,'.gemini','config','config.json'),{plugins:{}});
+    symlinkSync(home2,join(home2,'.gemini','antigravity'),linkType);
+    assert.throws(()=>installationPaths(home2),/目标目录重叠/);
+    const dangling=join(root,'dangling');symlinkSync(join(root,'missing'),dangling,linkType);
+    assert.throws(()=>installationPaths(dangling),/符号链接/);
+  }finally{rmSync(root,{recursive:true,force:true});}
 });

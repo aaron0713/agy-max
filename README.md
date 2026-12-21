@@ -2,7 +2,7 @@
   <img src="assets/logo.svg" width="72" height="72" alt="Antigravity Max Logo" />
   <h1>Antigravity Max (<code>agy-max</code>)</h1>
   <p><strong>Antigravity 2.0 满血原生全能工作台增强插件（已全面适配最新版 Antigravity 2.35.1+）</strong></p>
-  <p>轻量核心 + 独立插件仓（10 个插件，装你要的） / 可选 <code>agy-fast</code> 托管版加速引擎 / 原生辅助侧栏文件结构 / 类 Codex 全套工作流与 PowerSlider / 双环额度与 53 周看板 / 多语言汉化 / 可选：高定与自定义壁纸主题</p>
+  <p>轻量核心 + 独立插件仓（12 个插件，装你要的） / 可选 <code>agy-fast</code> 托管版加速引擎 / 原生辅助侧栏文件结构 / 类 Codex 全套工作流与 PowerSlider / 双环额度与 53 周看板 / 多语言汉化 / 可选：高定与自定义壁纸主题</p>
   <!-- plugin-badges:start -->
   <p>
     <a href="https://github.com/wangbingnan136/agy-max/releases"><img src="https://img.shields.io/github/v/release/wangbingnan136/agy-max?label=Release&color=4f46e5" height="20" alt="Release" /></a>
@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.3 修复了手机端 Claude 额度显示错误，新增面板兼容性恢复提示。** 旧版面板打不开时，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.3/agy-max-v1.6.3.zip) 解压后直接覆盖安装，保留设置和插件。请勿先卸载。[完整发布说明](docs/releases/v1.6.3.md#中文)
+**v1.6.4 修复手机中继误报，支持远程会话。** 在面板内检查更新，或[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.4/agy-max-v1.6.4.zip) 解压后覆盖安装。[完整发布说明](docs/releases/v1.6.4.md#中文)
 
 Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
 
@@ -91,7 +91,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 
 ### 通用底座
 
-- **轻量核心 + 独立插件仓（10 个插件）**：核心安装包不再附带任何插件，插件放在独立的 [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) 仓库各自发版。新装只有核心，在「模块」页可一键安装推荐组合（统计与额度、对话增强、工作区导航、多语言、内存守护）或逐个选装；安装前校验发布签名，每个版本装进独立目录，更新失败自动回到上一版。断网时可导入离线包（单个插件或整套离线合集）。卸载时先停掉插件再删文件，可选保留配置（装回自动恢复）或彻底清除；清理没完成的项会标为「待清理」并可重试。老用户升级后，已装插件会自动换成适配新核心的版本。开发者需要显式挂载本地目录才会加载开发版。
+- **轻量核心 + 独立插件仓（12 个插件）**：核心安装包不再附带任何插件，插件放在独立的 [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) 仓库各自发版。新装只有核心，在「模块」页可一键安装推荐组合（统计与额度、对话增强、工作区导航、多语言、内存守护）或逐个选装；安装前校验发布签名，每个版本装进独立目录，更新失败自动回到上一版。断网时可导入离线包（单个插件或整套离线合集）。卸载时先停掉插件再删文件，可选保留配置（装回自动恢复）或彻底清除；清理没完成的项会标为「待清理」并可重试。老用户升级后，已装插件会自动换成适配新核心的版本。开发者需要显式挂载本地目录才会加载开发版。
 - **适配 Antigravity 2.35.1–2.41.1**。支持新版工作台脚本、侧栏操作和 SSH 远端窗口。
 - **桌面宠物（可选插件）**：一只像素小狗，可以随时和它对话，它会盯着已连接窗口的任务进度并按设置的免打扰时段提醒你；它的记忆和笔记保存在自己的工作区里，卸载插件不会删除。
 - **`agy-fast` 托管版（可选插件）**：安装「agy-fast 托管版」插件后自动部署并启用 `agy-fast`（并发批量搜索、符号大纲、多文件原子修改与启动快照），可在设置里一键关闭，保留自定义 `*.local.md` 规则；卸载这个插件只撤掉托管的副本，你自己装的 `agy-fast` 不受影响。
@@ -188,6 +188,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ---
 
 ## 更新日志
+
+### v1.6.4
+
+- 修复手机中继误报和路径延迟显示。管理页顶部导航不再遮挡图表。
+- 识别 Remote Control 和分屏会话。没有本地记录时，核心可从当前窗口的快照统计用量。
+- 合并部分 Gemini 新旧模型名称，缓存写入计入输入量。
+
+[完整 v1.6.4 发布说明](docs/releases/v1.6.4.md#中文)
 
 ### v1.6.3
 

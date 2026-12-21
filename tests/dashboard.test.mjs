@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { annotateCacheAnomalies, dateRange, isAuxiliaryRequest, isTransientEligibilityError, modelIdentity, requestQuotaPoolKey, resolveWeeklyQuotaWindow, summarizeRequests, subscriptionIdentity, distributionModels, timestampToMs, trackStall, classifyRetryReason, newErrorSince } from '../lib/dashboard.mjs';
+import { decodeGeneration } from '../lib/database.mjs';
+import { requestEvents } from '../lib/analytics.mjs';
+import { annotateCacheAnomalies, dateRange, isAuxiliaryRequest, isTransientEligibilityError, modelIdentity, modelDisplayName, requestQuotaPoolKey, resolveWeeklyQuotaWindow, summarizeRequests, subscriptionIdentity, distributionModels, timestampToMs, trackStall, classifyRetryReason, newErrorSince } from '../lib/dashboard.mjs';
 test('calendar ranges use local midnight and a Monday week boundary',()=>{
  const now=+new Date(2026,10,13,12,30),midnight=+new Date(2026,10,13);
  assert.deepEqual(dateRange('today',now),{start:midnight,end:now});
@@ -18,8 +20,33 @@ test('paired distribution groups share model order and preserve unknown expenses
   assert.equal(entries.reduce((sum,m)=>sum+m.tokens,0),models.reduce((sum,m)=>sum+m.tokens,0));
   assert.equal(entries[5].cost,.6);assert.equal(distributionModels([{id:'unknown',tokens:10,cost:null}])[0].cost,null);
 });
+test('Gemini aliases share a reporting ID without merging variants, roles or other versions',()=>{
+ for(const name of ['Neon','Carbon','Argon','Hydrogen','Helium']){
+  const id=`gemini-${name.toLowerCase()}`;
+  for(const label of [`Gemini 4 ${name} (XHigh)`,`Gemini ${name} (XHigh)`,`gemini-4-${name.toLowerCase()}-xhigh`,`${id}-xhigh`]){
+   assert.equal(modelIdentity(label).effort,'xhigh',label);
+   const report = summarizeRequests([label, id].map(model => ({model, timestampMs:1})), {start:0,end:2});
+   assert.deepEqual(report.models.map(model => [model.id, model.requests]), [[id, 2]], label);
+  }
+  assert.equal(modelDisplayName(id),`Gemini ${name}`);
+  assert.equal(modelDisplayName(`gemini-4-${name.toLowerCase()}`),`Gemini ${name}`);
+  const planner=modelIdentity(`Orchestrator (Gemini 4 ${name})`);
+  assert.deepEqual(planner,modelIdentity(`Orchestrator (Gemini ${name})`));
+  assert.notEqual(planner.id,id);
+ }
+ assert.equal(modelIdentity('Gemini 4 Helium').id,'gemini-4-helium');
+ assert.equal(summarizeRequests([{model:'gemini-4-neon-trial',timestampMs:1}],{start:0,end:2}).models[0].id,'gemini-neon-trial');
+ assert.equal(modelIdentity('Gemini 4 Pro').id,'gemini-4-pro');
+ assert.equal(modelIdentity('Gemini 3.8 Flash').id,'gemini-3.8-flash');
+});
+
+test('model display names format Claude versions and leave unknown IDs alone',()=>{
+ assert.equal(modelDisplayName('claude-opus-5-5'),'Claude Opus 5.5');
+ assert.equal(modelDisplayName('claude-sonnet-4-5'),'Claude Sonnet 4.5');
+ for(const id of ['gemini-3-pro','gemini-neon-trial',''])assert.equal(modelDisplayName(id),id);
+});
+
 test('model effort variants aggregate with catalog entries and preserve unpriced costs',()=>{
- assert.deepEqual(modelIdentity('Gemini 4 Hydrogen (XHigh)'),{id:'gemini-4-hydrogen',effort:'xhigh'});
  assert.deepEqual(modelIdentity('claude-opus-5-5-high'),{id:'claude-opus-5-5',effort:'high'});
  assert.deepEqual(modelIdentity('Orchestrator (Neon)'),{id:'gemini-pro-orchestrator-neon',effort:''});
  assert.deepEqual(modelIdentity('Orchestrator (Carbon)'),{id:'gemini-pro-orchestrator',effort:''});
@@ -33,12 +60,14 @@ test('model effort variants aggregate with catalog entries and preserve unpriced
  assert.deepEqual(modelIdentity('Claude Opus 5.5 (Orchestrator)'),{id:'claude-opus-5-5',effort:''});
  const summary=summarizeRequests([
  {model:'Gemini 4 Hydrogen (High)',timestampMs:1000,inputTokens:100,cacheReadTokens:20,outputTokens:100,durationMs:1000,tps:100,costUsd:.2,status:'success'},
- {model:'gemini-4-hydrogen-low',timestampMs:2000,inputTokens:100,outputTokens:300,durationMs:6000,tps:50,costUsd:.3,status:'success'},
+ {model:'gemini-hydrogen-low',timestampMs:2000,inputTokens:100,outputTokens:300,durationMs:6000,tps:50,costUsd:.3,status:'success'},
  {model:'unknown',timestampMs:3000,inputTokens:1,status:'error',costUsd:null},
  {model:'excluded',timestampMs:4000,inputTokens:9999,costUsd:10},
  ],{start:1000,end:4000},[{modelId:'gemini-4-hydrogen-medium'},{modelId:'zero-usage'}]);
  assert.equal(summary.requests.length,3);assert.equal(summary.tokens,621);assert.equal(summary.cost,.5);
- const model=summary.models.find(m=>m.id==='gemini-4-hydrogen');assert.equal(model.requests,2);assert.equal(model.peakTps,100);assert.ok(Math.abs(model.avgTps-400000/7000)<1e-9);
+ const model=summary.models.find(m=>m.id==='gemini-hydrogen');assert.equal(model.requests,2);assert.equal(model.peakTps,100);
+ assert.equal(summary.models.length,3);assert.equal(model.tokens,620);assert.equal(model.cost,.5);
+ assert.ok(Math.abs(model.avgTps-400000/7000)<1e-9);
  assert.equal(summary.models.find(m=>m.id==='unknown').cost,null);assert.equal(summary.models.find(m=>m.id==='zero-usage').requests,0);
  assert.equal(summary.points.reduce((sum,p)=>sum+p.requests,0),3);
  assert.equal(summarizeRequests([{model:'x',timestampMs:1,inputTokens:1}],{start:0,end:2}).cost,null);
@@ -88,7 +117,7 @@ test('summarizeRequests computes overall and per-model cache hit rates and annot
     // Warm cached request 30s later (90% hit) -> NOT an anomaly
     {id:'r2',conversationId:'c1',model:'Gemini 4 Neon (High)',timestampMs:base+30_000,inputTokens:2000,cacheReadTokens:18000,outputTokens:400,status:'success',costUsd:0.02},
     // Sudden full cache wipeout 45s later -> CLEARED anomaly
-    {id:'r3',conversationId:'c1',model:'Gemini 4 Neon (High)',timestampMs:base+75_000,inputTokens:22000,cacheReadTokens:0,outputTokens:500,status:'success',costUsd:0.12},
+    {id:'r3',conversationId:'c1',model:'Gemini Neon (High)',timestampMs:base+75_000,inputTokens:22000,cacheReadTokens:0,outputTokens:500,status:'success',costUsd:0.12},
     // Consecutive 0% miss 20s after wipeout -> MISSED anomaly
     {id:'r3b',conversationId:'c1',model:'Gemini 4 Neon (High)',timestampMs:base+95_000,inputTokens:24000,cacheReadTokens:0,outputTokens:400,status:'success',costUsd:0.13},
     // Re-warmed cache 20s later (92% hit)
@@ -111,10 +140,10 @@ test('summarizeRequests computes overall and per-model cache hit rates and annot
   assert.equal(summary.cacheReadTokens,218000);
   assert.equal(summary.inputTokens,757000);
   assert.equal(summary.cacheHitPercent,22.4);
-  const neon=summary.models.find(m=>m.id==='gemini-4-neon');
+  const neon=summary.models.find(m=>m.id==='gemini-neon');
   assert.equal(neon.cacheReadTokens,218000);
   assert.equal(neon.cacheHitPercent,23.4);
-  const hydrogen=summary.models.find(m=>m.id==='gemini-4-hydrogen');
+  const hydrogen=summary.models.find(m=>m.id==='gemini-hydrogen');
   assert.equal(hydrogen.cacheHitPercent,0);
 
   const anomalies=annotateCacheAnomalies(reqs);
@@ -278,7 +307,7 @@ test('weeklyQuota resolves exact native reset windows, per-pool cycle boundaries
     { id: 'buffered-tail', model: 'Gemini 4 Neon', timestampMs: 3000, outputTokens: 400, ttftMs: 9000, streamingMs: 50, durationMs: 9050, status: 'success' },
     { id: 'buf-only', model: 'Claude Opus 5.5', timestampMs: 1500, outputTokens: 300, ttftMs: 2400, streamingMs: 40, durationMs: 2440, status: 'success' }
   ], { start: 0, end: 5000 });
-  assert.equal(ttftSummary.models.find(m => m.id === 'gemini-4-neon').avgTtftMs, 1400);
+  assert.equal(ttftSummary.models.find(m => m.id === 'gemini-neon').avgTtftMs, 1400);
   assert.equal(ttftSummary.models.find(m => m.id === 'claude-opus-5-5').avgTtftMs, 2400);
 });
 
@@ -399,4 +428,27 @@ test('weekly quota does not fall back to pre-switch cached data or unscoped samp
     quotaSamples:[bucket,{...bucket,email,quotaEpoch:1,fetchedAtMs:now}]
   });
   assert.equal(result.source,'fallback');
+});
+
+test('decodeGeneration and requestEvents preserve usage field 4 cacheWriteTokens', () => {
+  const varint = n => { const out = []; let v = n; while (v >= 0x80) { out.push((v & 0x7f) | 0x80); v >>>= 7; } out.push(v); return out; };
+  const fieldVarint = (num, val) => [...varint((num << 3) | 0), ...varint(val)];
+  const fieldBytes = (num, bytes) => [...varint((num << 3) | 2), ...varint(bytes.length), ...bytes];
+  const usageBytes = [...fieldVarint(2, 1200), ...fieldVarint(3, 400), ...fieldVarint(4, 18500), ...fieldVarint(5, 82000)];
+  const chatBytes = [...fieldBytes(4, usageBytes), ...fieldBytes(21, [...Buffer.from('claude-opus-5-5-high')])];
+  const genBytes = Uint8Array.from([...fieldBytes(1, chatBytes), ...fieldVarint(2, 7)]);
+  const decoded = decodeGeneration(genBytes);
+  assert.equal(decoded.inputTokens, 1200);
+  assert.equal(decoded.cacheWriteTokens, 18500);
+  assert.equal(decoded.providerInputTokens, 101700);
+  assert.equal(decoded.cacheReadTokens, 82000);
+  const events = requestEvents({ generations: [decoded], times: new Map([[7, { createdMs: 1_700_000_000_000 }]]) }, 'conv-cw');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].cacheWriteTokens, 18500);
+  assert.equal(events[0].cacheHitPercent, 80.6);
+  const sum = summarizeRequests(events, { start: 1_699_999_000_000, end: 1_700_001_000_000 });
+  assert.equal(sum.cacheWriteTokens, 18500);
+  assert.equal(sum.models[0].cacheWriteTokens, 18500);
+  // cacheHitPercent includes cacheWriteTokens in denominator: 82000 / (1200 + 18500 + 82000) = 80.6%
+  assert.equal(sum.cacheHitPercent, 80.6);
 });
