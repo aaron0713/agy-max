@@ -1122,3 +1122,35 @@ test('sharedLookups answers repeated page lookups once per pass and returns exac
   mounted=false;
   assert.equal(executionState('mounted'),null);
 });
+
+test('kit.privacy follows Antigravity\'s Hide name and email switch and masks only while it is on', async () => {
+  let items = { hideAccountInfo: 'true' };
+  let onChanged = null, unsubscribed = 0;
+  const nativeStorage = { getItems: async () => items, onChanged: fn => { onChanged = fn; return () => { unsubscribed++; }; } };
+  const context = vm.createContext({ document: { querySelector: () => null }, nativeStorage });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const { privacy } = context.__agyNativeAdapter.kit;
+  const seen = [];
+  privacy.onChange(value => seen.push(value));
+  assert.equal(privacy.hidden(), false, 'nothing is hidden before the first read finishes');
+  assert.equal(privacy.mask('wang@example.com'), 'wang@example.com');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(privacy.hidden(), true);
+  assert.equal(privacy.mask('wang@example.com'), 'w•••@e•••');
+  assert.equal(privacy.mask('root@10.0.0.8'), 'r•••@1•••');
+  assert.equal(privacy.mask('gpu-box'), 'g•••');
+  assert.equal(privacy.mask(''), '');
+  items = { hideAccountInfo: 'false' };
+  onChanged();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(privacy.hidden(), false);
+  assert.equal(privacy.mask('wang@example.com'), 'wang@example.com');
+  assert.deepEqual(seen, [true, false]);
+  context.__agyNativeAdapter.dispose();
+  assert.equal(unsubscribed, 1);
+
+  // Windows without the desktop storage bridge never hide anything.
+  const bare = vm.createContext({ document: { querySelector: () => null } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), bare);
+  assert.equal(bare.__agyNativeAdapter.kit.privacy.hidden(), false);
+});
