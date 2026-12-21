@@ -454,6 +454,7 @@ test('Sidecar compatibility fallback preserves update-check result instead of ov
 
   const timeouts = [];
   let statusUpdateField = { status: 'failed', version: '1.4.6' };
+  let needsReload = false;
   vm.runInNewContext(inlineScript, {
     location: { search: '?token=t1' },
     URLSearchParams,
@@ -469,7 +470,7 @@ test('Sidecar compatibility fallback preserves update-check result instead of ov
           ok: true,
           json: async () => ({
             healthy: false, enabled: true, language: 'zh-CN', connected: true, portReachable: true,
-            clientVersion: '2.39.0', compatibilityError: 'Antigravity compatibility: HC (missing)',
+            clientVersion: '2.39.0', compatibilityError: 'Antigravity compatibility: HC (missing)', needsReload,
             update: statusUpdateField
           })
         };
@@ -508,6 +509,14 @@ test('Sidecar compatibility fallback preserves update-check result instead of ov
   await flush();
   assert.equal(elements.get('update-feedback').textContent, '');
   assert.equal(elements.get('update-feedback').hidden, true);
+
+  // A window that never got unwrapped is not an incompatibility: the card says to restart instead.
+  assert.match(elements.get('title').textContent, /2\.39\.0 与当前插件暂不兼容/);
+  needsReload = true;
+  await timeouts.at(-1).fn();
+  await flush();
+  assert.equal(elements.get('title').textContent, 'Antigravity Max 没能接入这个窗口');
+  assert.match(elements.get('desc').textContent, /不是版本不兼容.*重启 Antigravity/);
 });
 
 test('Sidecar Aux Pane exposes master switch to re-enable Antigravity Max from stock Antigravity without a second launcher icon', async () => {

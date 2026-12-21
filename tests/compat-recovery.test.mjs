@@ -577,6 +577,95 @@ test('startNativeIntegration pushes compat notice on native.compatBlocked withou
   }
 });
 
+test('a late native.compatBlocked from a still-wrapped window reloads it once, then shows restart copy instead of "incompatible"', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-compat-late-unwrap-'));
+  const portFile = join(dir, 'port');
+  writeFileSync(portFile, '12345\n');
+  const origin = 'https://127.0.0.1:5002';
+  const originalFetch = globalThis.fetch;
+  const settings = createSettingsStore(join(dir, 'data'));
+  const { body, document } = createFakeDom();
+  const rendererGlobals = { location: { origin }, document, navigator: { userAgent: 'Mozilla/5.0 Antigravity/2.42.0' }, setTimeout, clearTimeout, setInterval, clearInterval, URL, __agyPowertoolsHost() {} };
+  rendererGlobals.window = rendererGlobals;
+  rendererGlobals.top = rendererGlobals;
+  rendererGlobals.globalThis = rendererGlobals;
+  const rendererCtx = vm.createContext(rendererGlobals);
+  const error = 'Antigravity compatibility: HC (missing); IC (missing)';
+  let bindingHandler = null;
+  let reloads = 0;
+  let compatErrors = 0;
+  let booted = false;
+  let stop;
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      async json() {
+        return [{ id: 'win-late', type: 'page', title: 'Antigravity', url: `${origin}/workspace`, webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/win-late' }];
+      }
+    });
+    stop = startNativeIntegration({
+      parseSessionData: () => ({}),
+      portFile,
+      dataDir: join(dir, 'data'),
+      settings,
+      onStatus: () => {},
+      onCompatibilityError: () => { compatErrors += 1; },
+      getUpdateStatus: () => ({ status: 'idle' }),
+      discover: async () => [],
+      connect: async () => ({
+        socket: { readyState: 1, addEventListener() {}, close() {} },
+        onEvent(fn) { bindingHandler = fn; },
+        async send(method, params = {}) {
+          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'frame-1' } } };
+          if (method === 'Page.addScriptToEvaluateOnNewDocument') return { identifier: 'script-1' };
+          if (method === 'Page.reload') { reloads += 1; return {}; }
+          if (method === 'Runtime.enable') {
+            bindingHandler?.({ method: 'Runtime.executionContextCreated', params: { context: { id: 7, origin, auxData: { isDefault: true, frameId: 'frame-1' } } } });
+            return {};
+          }
+          if (method === 'Runtime.evaluate') {
+            const expr = String(params.expression || '');
+            if (expr.includes('navigator.userAgent') && expr.includes('isHub')) return { result: { value: { ua: 'Mozilla/5.0 Antigravity/2.42.0', isHub: true, title: 'Antigravity' } } };
+            // Still wrapped, but the error only exists once the boot has run.
+            if (expr.startsWith("typeof globalThis.__agyCompatibilityError==='string'")) return { result: { value: booted ? error : '' } };
+            if (expr.includes('__agyCompatNotice') && !expr.includes('compatBlocked')) return { result: { value: vm.runInContext(expr, rendererCtx) } };
+            if (expr.includes('compatBlocked')) return { result: { value: { restore: false, healthy: false, compatBlocked: true, compatError: error, needsReload: true, clientVersion: '2.42.0', compatNoticeActive: Boolean(rendererGlobals.__agyCompatNotice?.isMounted?.()) } } };
+          }
+          return {};
+        }
+      })
+    });
+    await stop.ready;
+    // The boot only resolves bindings once the app has rendered, i.e. after attach finished its own unwrap check.
+    assert.equal(reloads, 0, 'attach ran its unwrap check before the boot reported anything');
+    const report = () => {
+      booted = true;
+      return bindingHandler({
+        method: 'Runtime.bindingCalled',
+        params: { name: '__agyPowertoolsHost', executionContextId: 7, payload: JSON.stringify({ id: -1, method: 'native.compatBlocked', error, clientVersion: '2.42.0', needsReload: true }) }
+      });
+    };
+    await report();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(reloads, 1, 'the late report reloads the window to unwrap it');
+    assert.equal(compatErrors, 0, 'no update-based recovery for a window that only needs a reload');
+    assert.equal(rendererGlobals.__agyCompatNotice?.isMounted?.(), undefined, 'no notice while the window reloads');
+
+    // Still wrapped after the one allowed reload: tell the user to restart rather than wait for an update.
+    await report();
+    await new Promise(r => setTimeout(r, 30));
+    assert.equal(reloads, 1);
+    assert.equal(compatErrors, 1);
+    const card = body.findByTestId('agy-compat-fallback-notice');
+    assert.equal(card.findByTestId('agy-compat-notice-title').textContent, 'Antigravity Max 没能接入这个窗口');
+    assert.match(card.findByTestId('agy-compat-notice-desc').textContent, /不是版本不兼容.*重启 Antigravity/);
+  } finally {
+    await stop?.();
+    globalThis.fetch = originalFetch;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('background checks and recovery installs respect persisted opt-in independently', async t => {
   const home = mkdtempSync(join(tmpdir(), 'agy-prefs-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
