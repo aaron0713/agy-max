@@ -1,0 +1,13 @@
+# Historical test fixtures for document filtering and translator credentials.
+a3d9863d7769813d785150f2840360013b51922d:tests/doc-compact.test.mjs:generic-api-key:334
+56c6427caca731a4fa2a553d523399c504b4a823:tests/thought-translator.test.mjs:generic-api-key:291
+56c6427caca731a4fa2a553d523399c504b4a823:tests/thought-translator.test.mjs:generic-api-key:301
+56c6427caca731a4fa2a553d523399c504b4a823:tests/thought-translator.test.mjs:generic-api-key:477
+
+# Translation cache names used by localStorage.
+8e4d7e4a93cfc8a352f0e0edc026ca75620fd889:lib/native-i18n.js:generic-api-key:228
+1f48ba16c898f206eacb8d679417de2f9a6f5a60:lib/native-i18n.js:generic-api-key:228
+d83412a34b40dd15f2f70fc6fc638ce583ee0d9d:lib/native-i18n.js:generic-api-key:155
+
+# Historical Translate client identifier distributed in Google's public element.js payload.
+648cfd4041766d27543385d54025d8f39986f8a3:lib/translator.mjs:gcp-api-key:12
