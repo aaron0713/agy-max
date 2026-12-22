@@ -38,7 +38,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: '切换浅色或深色主题',
     installNavCta: '安装',
     hero: {
-      badge: '已适配 Antigravity 2.35.1 – 2.41.1',
+      badge: '已适配 Antigravity 2.35.1 – 2.42.0',
       badgeNote: '零侵入本地插件',
       titleLine1: 'Antigravity 2.0 满血原生工作台',
       titleLine2: '装上即全能',
@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.4 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.4.md#中文` },
+        { label: 'v1.6.5 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.5.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.4',
+          version: 'v1.6.5',
           tag: '最新',
+          title: '适配 Antigravity 2.42，修复空白面板',
+          highlights: [
+            '适配 Antigravity 2.42。从设置打开 Max 时，不再出现空白面板或停在其他标签。',
+            '上下文超过自动压缩线后仍显示百分比。补全 Helium、Claude Sonnet 5.5 等 12 个型号的名称。',
+            '开启官方的「隐藏姓名和邮箱」后，支持此功能的插件会同步打码。'
+          ]
+        },
+        {
+          version: 'v1.6.4',
+          tag: '',
           title: '手机互联、远程会话与面板恢复',
           highlights: [
             '修复手机中继误报和路径延迟显示。管理页顶部导航不再遮挡图表。',
@@ -577,7 +587,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: 'Toggle light or dark theme',
     installNavCta: 'Install',
     hero: {
-      badge: 'Ready for Antigravity 2.35.1 – 2.41.1',
+      badge: 'Ready for Antigravity 2.35.1 – 2.42.0',
       badgeNote: 'Non-invasive local plugin',
       titleLine1: 'The flagship native workbench',
       titleLine2: 'for Antigravity 2.0',
@@ -816,7 +826,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.4 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.4.md#english` },
+        { label: 'Full v1.6.5 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.5.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -827,8 +837,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.4',
+          version: 'v1.6.5',
           tag: 'Latest',
+          title: 'Antigravity 2.42 support and the empty panel fix',
+          highlights: [
+            'Works with Antigravity 2.42. Opening Max from Settings no longer shows an empty panel or stays on another tab.',
+            'The context percentage stays visible above the auto-compaction ceiling. Twelve more models, including Helium and Claude Sonnet 5.5, show their names.',
+            'Plugins that support it mask names and emails while Antigravity\'s "Hide name and email" is on.'
+          ]
+        },
+        {
+          version: 'v1.6.4',
+          tag: '',
           title: 'Mobile Link, Remote Control and panel recovery',
           highlights: [
             'Relay status and latency follow live updates. The management header no longer covers charts.',
