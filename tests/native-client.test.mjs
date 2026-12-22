@@ -42,6 +42,31 @@ test('language server is busy for background work, and denies restart while summ
   assert.equal(languageServerBusy(), false);
 });
 
+test('the Max entry stores its tab where the running client keeps panel tabs', () => {
+  const open = (auxPaneComponent, slices) => {
+    const dispatched = [];
+    const store = { getState: () => slices, dispatch: action => dispatched.push(action), subscribe: () => () => {} };
+    const context = vm.createContext({ location: { pathname: '/c/main-1' } });
+    const features = {
+      auxPaneComponent,
+      extensibility: { getViews: () => [{ sidecarId: 'agy-max/inspector', url: 'http://127.0.0.1:1/', path: '/' }] }
+    };
+    const registry = { getCache: vm.runInContext('new Map()', context), get: key => features[key] };
+    const router = { buildRouteTree() {}, navigate: ({ search }) => dispatched.push({ type: `?tab=${search({ project: 'p', tab: 'review' }).tab}` }) };
+    const root = { '__reactFiber$x': [{ store }, registry, router].reduceRight((next, value) => ({ tag: 10, memoizedProps: { value }, return: next }), null) };
+    context.document = { querySelector: sel => (sel === '#root' ? { firstElementChild: root } : null), querySelectorAll: () => [] };
+    vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+    assert.equal(context.__agyNativeAdapter.openMaxSidecarPane(), true);
+    return dispatched.map(a => a.type);
+  };
+  const both = { sidePanel: {}, sidePanelV2: {} };
+  const redesigned = ['sidePanelV2/setContent', 'sidePanel/setSidePanelOpen', '?tab=sidecar__agy-max/inspector__/'];
+  assert.deepEqual(open({ location: 'sidebar' }, both), redesigned, '2.42 no longer has the flag');
+  assert.deepEqual(open({ redesignEnabled: true }, both), redesigned);
+  assert.deepEqual(open({ redesignEnabled: false }, both), ['sidePanel/setContent', 'sidePanel/setSidePanelOpen']);
+  assert.deepEqual(open(undefined, { sidePanel: {} }), ['sidePanel/setContent', 'sidePanel/setSidePanelOpen']);
+});
+
 test('executionState surfaces SYSTEM_MESSAGE wakeup origin, notFullyIdle, and active subagents',()=>{
   const summaries={
     main:{notFullyIdle:true,trajectoryMetadata:{rootConversationId:'main'}},
