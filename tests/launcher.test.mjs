@@ -1452,6 +1452,23 @@ test('restoreLaunchers rejects home itself, sibling prefix collisions, wrong fil
   }
 });
 
+test('macOS recognizes a renamed desktop app by its exact bundle identifier', { skip: process.platform !== 'darwin' }, t => {
+  const root = mkdtempSync(join(tmpdir(), 'agy-renamed-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const app = join(root, '开发工具 2.app');
+  const plist = join(app, 'Contents', 'Info.plist');
+  mkdirSync(dirname(plist), { recursive: true });
+  const exe = join(app, 'Contents', 'Resources', 'bin', 'language_server');
+  const resolveApp = () => resolveAntigravityExecutable({ platform: 'darwin', env: { ANTIGRAVITY_AGENTAPI_EXE: exe }, execPath: '', exists: existsSync });
+  const writeId = id => writeFileSync(plist, `<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>${id}</string></dict></plist>`);
+  writeId('com.google.antigravity.helper');
+  assert.notEqual(resolveApp(), app);
+  writeId('com.google.antigravity');
+  assert.equal(resolveApp(), app);
+  assert.equal(spawnSync('/usr/bin/plutil', ['-convert', 'binary1', plist]).status, 0);
+  assert.equal(resolveApp(), app);
+});
+
 test('macOS bundle discovery skips nested Antigravity Helper.app and Antigravity (Max).app wrapper', () => {
   const root = mkdtempSync(join(tmpdir(), 'agy-mac-helper-'));
   try {

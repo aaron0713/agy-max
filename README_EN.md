@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.5 supports Antigravity 2.42 and fixes the empty panel when opening Max from Settings.** Check for updates in the panel or install the [ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.5/agy-max-v1.6.5.zip) over your existing copy. [Release notes](docs/releases/v1.6.5.md#english)
+**v1.6.6 fixes duplicate search rules and stale sidebar activity.** Check for updates in the panel or install the [ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.6/agy-max-v1.6.6.zip) over your existing copy. Then choose **Update all** in the plugin center. [Release notes](docs/releases/v1.6.6.md#english)
 
 Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, checkpoints and results persisted on Google Drive. Shutdown is manual by default. [Setup and runtime recovery guide (Chinese)](docs/colab-workspace.md).
 
@@ -36,7 +36,7 @@ Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, check
   <img src="docs/images/en/usage-overview.png" alt="Usage overview" width="100%" />
 </p>
 
-> **Vision &amp; Open-Source Credits**: `Antigravity Max` is independently maintained as an all-in-one batteries-included workbench for Antigravity 2.0. Its debugging attachment and telemetry foundation are derived from [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) (MIT), its optical themes and workbench UX draw inspiration from [RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism), and it ships with [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) (MIT) enabled out of the box with a one-click toggle to turn it off anytime. See [Credits &amp; Open-Source Origins](#credits--open-source-origins) below.
+> **Vision &amp; Open-Source Credits**: `Antigravity Max` is independently maintained as an all-in-one batteries-included workbench for Antigravity 2.0. Its debugging attachment and telemetry foundation are derived from [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools) (MIT), its optical themes and workbench UX draw inspiration from [RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism), and [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast) (MIT) is available as an optional managed plugin, separate from the core. See [Credits &amp; Open-Source Origins](#credits--open-source-origins) below.
 
 ---
 
@@ -189,6 +189,14 @@ Every setting applies live in **Antigravity Max -> Settings** and saves automati
 ---
 
 ## Changelog
+
+### v1.6.6
+
+- Managed agy-fast pauses the duplicate Parallel search & read rule. Disabling or removing it restores the original setting. Requires Chat Flow Enhancements 3.0.7 or later.
+- Sidebar conversation limits apply even on a slow startup. The current chat no longer stays marked as running after its subagents finish and the final answer arrives.
+- macOS recognizes renamed Antigravity apps. The separate Telemetry & Quota 3.0.9 update fixes incomplete weekly totals and refresh flicker.
+
+[Full v1.6.6 release notes](docs/releases/v1.6.6.md#english)
 
 ### v1.6.5
 

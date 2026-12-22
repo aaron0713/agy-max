@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSite } from '../scripts/build-site.mjs';
-import { collectPackage } from '../lib/package.mjs';
+import { collectPackage, decodePackage, writePackage } from '../lib/package.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -74,6 +74,20 @@ test('site directory and build-site script stay excluded from release bundle', (
   const paths = bundle.files.map(file => file.path);
   assert.equal(paths.some(p => p.startsWith('site/')), false);
   assert.equal(paths.includes('scripts/build-site.mjs'), false);
+});
+
+test('building a release in a checkout excludes untracked drafts from both archives', t => {
+  const temp = mkdtempSync(join(tmpdir(), 'agy-release-files-'));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
+  const checkout = join(temp, 'src');
+  const run = (...args) => execFileSync('git', ['-C', checkout, ...args]);
+  writePackage(collectPackage(root), checkout);
+  run('init', '-q');
+  run('add', '--all');
+  writeFileSync(join(checkout, 'docs', 'local-draft.md'), 'not for release');
+  const { bundle: pkg, zip } = JSON.parse(execFileSync(process.execPath, [join(checkout, 'scripts/build-release.mjs'), temp]));
+  assert.equal(decodePackage(readFileSync(join(temp, pkg))).files.some(file => file.path === 'docs/local-draft.md'), false);
+  assert.equal(readFileSync(join(temp, zip)).includes('docs/local-draft.md'), false);
 });
 
 test('the bilingual marketplace uses the newest compatible build per id, independent of catalog order', async () => {

@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.5 适配 Antigravity 2.42，修复从设置打开 Max 时面板空白。** 在面板内检查更新，或[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.5/agy-max-v1.6.5.zip) 解压后覆盖安装。[完整发布说明](docs/releases/v1.6.5.md#中文)
+**v1.6.6 修复重复检索规则和侧栏状态。** 在面板内检查更新，或[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.6/agy-max-v1.6.6.zip) 解压后覆盖安装。再到插件中心选择「全部更新」。[完整发布说明](docs/releases/v1.6.6.md#中文)
 
 Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
 
@@ -36,7 +36,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
   <img src="docs/images/usage-overview.png" alt="用量概览" width="100%" />
 </p>
 
-> **设计定位与开源来源说明**：`Antigravity Max` 面向追求「开箱即满血」体验的重度开发者独立维护。本项目底层调试挂载与遥测底座衍生自 [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)（MIT），光学主题与工作台交互设计借鉴自 [RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)，并默认内置集成了 [INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT，可在设置页一键关闭）。完整归属见下方 [开源来源与致谢](#开源来源与致谢)。
+> **设计定位与开源来源说明**：`Antigravity Max` 面向追求「开箱即满血」体验的重度开发者独立维护。本项目底层调试挂载与遥测底座衍生自 [WhiteBr1ck/agy-powertools](https://github.com/WhiteBr1ck/agy-powertools)（MIT），光学主题与工作台交互设计借鉴自 [RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)，[INK-Q/agy-fast](https://github.com/INK-Q/agy-fast)（MIT）通过可选的「agy-fast 托管版」插件提供，不随核心安装。完整归属见下方 [开源来源与致谢](#开源来源与致谢)。
 
 ---
 
@@ -189,6 +189,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ---
 
 ## 更新日志
+
+### v1.6.6
+
+- 启用「agy-fast 托管版」时，自动暂停重复的「并行检索与读取」规则。关闭或卸载后恢复原设置。需「对话交互增强」3.0.7 或更高版本。
+- 侧栏加载较晚时也能应用会话数量限制。修复当前会话在子任务结束后仍显示「运行中」的问题。
+- macOS 可识别改名后的 Antigravity。统计插件 3.0.9 另行修复周用量少算和刷新闪动。
+
+[完整 v1.6.6 发布说明](docs/releases/v1.6.6.md#中文)
 
 ### v1.6.5
 

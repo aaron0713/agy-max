@@ -109,6 +109,58 @@ test('executionState surfaces SYSTEM_MESSAGE wakeup origin, notFullyIdle, and ac
   assert.deepEqual(Array.from(context.__agyNativeAdapter.subagents('main'), s => s.id).sort(), ['sub-1', 'sub-done', 'sub-nested']);
 });
 
+test('finished subagents do not keep an idle final answer running, but real work still does', () => {
+  const main = { status: 1, notFullyIdle: true, hasRunningSubagents: true, lastModifiedTime: { seconds: 200 }, annotations: { lastUserViewTime: { seconds: 100 } } };
+  const child = { status: 1, notFullyIdle: true, trajectoryMetadata: { parentConversationId: 'main' } };
+  const summaries = { main, child };
+  const store = { getState: () => ({ trajectorySummaries: { summaries, hasLoadedInitialSummaries: true } }), dispatch() {} };
+  const answer = { status: 3, step: { case: 'plannerResponse', value: { modifiedResponse: 'Done' } } };
+  const state = { conversationId: 'main', status: 1, turns: [{ startStepIndex: 0 }], executorMetadata: { terminationReason: 4 }, trajectorySlice: { stepsInSlice: [answer] } };
+  const value = { store, cascadeContext: { state: { agentStateProvider: { getState: () => state } } } };
+  const element = { '__reactFiber$fixture': { tag: 10, memoizedProps: { value } } };
+  const context = vm.createContext({ document: { querySelector: () => element } });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const adapter = context.__agyNativeAdapter;
+  const check = (running, reason) => {
+    const exec = adapter.executionState('main');
+    assert.equal(Boolean(exec.notFullyIdle || exec.hasRunningSubagents), running, reason);
+    assert.equal(adapter.conversationDirectory('main', false).byId.main.running, running, reason);
+    assert.equal(adapter.unreadCount('main', false), running ? 0 : 1, reason);
+  };
+  check(false, 'completed response and child');
+  assert.equal(adapter.conversationDirectory('other').byId.main.running, false, 'switching chats does not bring back a stale flag');
+  assert.equal(adapter.unreadCount('other'), 1);
+  summaries.main = { ...main, status: 2 };
+  assert.equal(adapter.conversationDirectory('other').byId.main.running, true, 'a new summary can report live work');
+  summaries.main = main;
+  assert.equal(adapter.languageServerBusy(), true, 'restart guard still trusts native busy flags');
+  child.waitingSteps = [{}];
+  check(true, 'child awaiting approval');
+  delete child.waitingSteps;
+  child.latestExecutorTerminationReason = 12;
+  check(true, 'child continuing');
+  delete child.latestExecutorTerminationReason;
+  child.status = 2;
+  check(true, 'child running');
+  child.status = 1;
+  for (const patch of [{ backgroundTaskCount: 1 }, { waitingSteps: [{}] }]) {
+    Object.assign(main, patch);
+    check(true, 'pending work');
+    delete main[Object.keys(patch)[0]];
+  }
+  state.executorMetadata.terminationReason = 12;
+  check(true, 'chained turn');
+  state.executorMetadata.terminationReason = 4;
+  answer.status = 8;
+  check(true, 'generating');
+  answer.status = 3;
+  answer.step.value.toolCalls = [{ name: 'read_file' }];
+  check(true, 'tool call');
+  delete answer.step.value.toolCalls;
+  delete summaries.child;
+  check(true, 'no evidence of a finished child');
+});
+
 test('native fork inherits history via ForkConversation without sending a model prompt', async () => {
   const calls = [];
   const service = { async getCascadeTrajectory() { return { trajectory: { steps: [{metadata:{index:42},step:{case:'plannerResponse'}},{metadata:{index:43},step:{case:'systemMessage'}},{metadata:{index:44},step:{case:'userInput'}}] } }; }, async forkConversation(request) { calls.push(request); return { newCascadeId: 'new-id', newProjectId: 'project-id', forkedAtStepIndex: 183, warnings: [] }; } };
@@ -1118,6 +1170,40 @@ test('refreshSidebarList falls back to data-testid selectors, stays inside sideb
   aside['__reactFiber$sb'] = { child: { memoizedState: null }, sibling: outsideSibling };
   refreshSidebarList({ resetExpanded: true });
   assert.equal(outsideTouched, false);
+});
+
+test('a late sidebar consumes one pending refresh on the next DOM sync without losing expanded projects', () => {
+  let nav = null;
+  const dispatched = [];
+  const context = vm.createContext({
+    document: { querySelector: sel => sel.includes('Sidebar') ? nav : null },
+    __agyNativeBindings: { names: { sidebarItems: 'makeRows' } }, makeRows: () => []
+  });
+  vm.runInContext(readFileSync(new URL('../lib/native-client.js', import.meta.url), 'utf8'), context);
+  const { kit, dispose } = context.__agyNativeAdapter;
+  const remove = kit.onSidebarItems(rows => rows);
+  kit.refreshSidebarList();
+  kit.refreshSidebarList();
+  const state = { onlyShowFirstFewConvos: { project: false }, other: 1 };
+  const parent = { memoizedState: { memoizedState: state, queue: { dispatch: fn => dispatched.push(fn(state)) } } };
+  nav = { '__reactFiber$sb': { return: parent } };
+  kit.syncSidebarHooks();
+  kit.syncSidebarHooks();
+  assert.deepEqual(JSON.parse(JSON.stringify(dispatched)), [state]);
+  const mounted = nav;
+  nav = null;
+  kit.refreshSidebarList();
+  context.makeRows({});
+  nav = mounted;
+  kit.syncSidebarHooks();
+  assert.equal(dispatched.length, 1, 'a native render already applied the settings');
+  nav = null;
+  kit.refreshSidebarList({ resetExpanded: true });
+  remove();
+  nav = mounted;
+  kit.syncSidebarHooks();
+  assert.equal(dispatched.length, 1, 'unloaded plugins leave no pending refresh');
+  dispose();
 });
 
 test('sharedLookups answers repeated page lookups once per pass and returns exactly what unshared reads return',()=>{

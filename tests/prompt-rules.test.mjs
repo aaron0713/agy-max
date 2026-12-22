@@ -56,6 +56,34 @@ test('rule files a plugin declares follow its settings and leave other rules alo
   assert.equal(existsSync(join(linked, 'real-rules', 'agy-max-plugin-notes-always.md')), false);
 });
 
+test('a fallback rule yields to an active provider without rewriting the saved preference', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'agy-fallback-rule-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, 'plugin.json'), '{}');
+  mkdirSync(join(dir, 'rules'));
+  const notes = fixturePlugin(dir, 'notes', {
+    settingsKeys: ['briefOn'],
+    rules: [{ file: 'rules/brief.md', setting: 'briefOn', unlessSetting: 'digestOn' }, 'rules/other.md']
+  }, { 'rules/brief.md': 'Brief.', 'rules/other.md': 'Other.' });
+  const digest = fixturePlugin(dir, 'digest', { settingsKeys: ['digestOn'] });
+  const settings = { briefOn: true, digestOn: true };
+  const sync = (plugins, expected) => {
+    syncRuntimeModuleIntegrations({ installedPluginDir: dir, plugins, settings });
+    assert.equal(existsSync(join(dir, 'rules', 'agy-max-plugin-notes-brief.md')), expected);
+    assert.equal(readFileSync(join(dir, 'rules', 'agy-max-plugin-notes-other.md'), 'utf8'), 'Other.');
+  };
+  sync([notes], true);
+  sync([notes, digest], false);
+  assert.equal(settings.briefOn, true);
+  settings.digestOn = false;
+  sync([notes, digest], true);
+  settings.digestOn = true;
+  sync([digest, notes], false);
+  sync([notes], true); // Uninstall retains the saved key, but it no longer suppresses the rule.
+  settings.briefOn = false;
+  sync([notes], false);
+});
+
 test('agent hooks a plugin declares are written to hooks.json and follow its settings', t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-agent-hooks-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
