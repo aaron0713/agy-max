@@ -1,10 +1,14 @@
-import {mkdirSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {existsSync,mkdirSync,writeFileSync} from 'node:fs';
 import {dirname,resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {collectPackage,encodePackage,releaseName,sha256} from '../lib/package.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),out=resolve(process.argv[2]||join(root,'dist'));
-const bundle=collectPackage(root),bytes=encodePackage(bundle),name=releaseName(bundle.version);
+// In a checkout, local prototypes and ignored files must not ship. Exported sources have no Git index.
+const trackedFiles=existsSync(join(root,'.git'))
+  ? new Set(execFileSync('git',['-C',root,'ls-files','-z'],{encoding:'utf8'}).split('\0')) : null;
+const bundle=collectPackage(root,trackedFiles),bytes=encodePackage(bundle),name=releaseName(bundle.version);
 // Released v1.4.5 updaters stop downloading at 16 MiB; a bigger package cannot be installed in-app from v1.4.5.
 const PREVIOUS_UPDATER_MAX_BYTES=16*1024*1024;
 if(bytes.length>PREVIOUS_UPDATER_MAX_BYTES)throw Error(`更新包超过 v1.4.5 更新器的下载上限: ${bytes.length} > ${PREVIOUS_UPDATER_MAX_BYTES}`);

@@ -54,13 +54,17 @@ export function pluginHookEntries(id, manifest) {
   return entries;
 }
 
-// The plugin's `rules` in module.json: [{ file: 'rules/x.md', setting? }], copied as agy-max-plugin-<id>-<name>.md.
+// The plugin's `rules` in module.json: [{ file: 'rules/x.md', setting?, unlessSetting? }].
 export function pluginRuleFiles(id, manifest, dir) {
   const files = [];
   for (const rule of Array.isArray(manifest?.rules) ? manifest.rules : []) {
     const file = typeof rule === 'string' ? rule : rule?.file;
     if (typeof file !== 'string' || !PLUGIN_FILE_RE.test(file) || !file.endsWith('.md')) continue;
-    files.push({ source: join(dir, file), target: `${PLUGIN_RULE_PREFIX}${id}-${file.split('/').pop()}`, setting: typeof rule?.setting === 'string' ? rule.setting : '' });
+    files.push({
+      source: join(dir, file), target: `${PLUGIN_RULE_PREFIX}${id}-${file.split('/').pop()}`,
+      setting: typeof rule?.setting === 'string' ? rule.setting : '',
+      unlessSetting: typeof rule?.unlessSetting === 'string' ? rule.unlessSetting : ''
+    });
   }
   return files;
 }
@@ -249,9 +253,12 @@ export function syncRuntimeModuleIntegrations({ installedPluginDir, plugins = []
     const rulesDir = join(installedPluginDir, 'rules');
     if (existsSync(rulesDir) && !lstatSync(rulesDir).isSymbolicLink()) {
       const keep = new Set();
+      // Uninstalled plugins can leave saved preferences behind. Only active providers can suppress a rule.
+      const activeKeys = new Set(plugins.flatMap(({ manifest }) => Array.isArray(manifest?.settingsKeys) ? manifest.settingsKeys : []));
       for (const { id, manifest, dir } of plugins) {
         for (const rule of pluginRuleFiles(id, manifest, dir)) {
           const target = join(rulesDir, rule.target);
+          if (rule.unlessSetting && activeKeys.has(rule.unlessSetting) && settings?.[rule.unlessSetting] === true) continue;
           const on = wanted(rule.setting);
           if (on === null) { if (existsSync(target)) keep.add(rule.target); continue; }
           if (!on) continue;
@@ -281,7 +288,7 @@ export function createModuleRegistry({
   dataDir = join(resolve(home), '.gemini', 'antigravity', 'plugin_data', 'agy-max'),
   settingsStore = null,
   defaultSettings = {},
-  version = '1.6.5',
+  version = '1.6.6',
   pluginsUrl = '',
   fetcher = globalThis.fetch,
   syncIntegrations = false,

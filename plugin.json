@@ -1,8 +1,8 @@
 {
   "name": "agy-max",
   "displayName": "Antigravity Max",
-  "version": "1.6.5",
-  "description": "All-in-one flagship workbench for Antigravity 2.0: built-in agy-fast accelerator, multilingual UI, Codex-style search/Git/goals workflow, Prism optics, context telemetry, multi-account switcher, and no-TUN proxy.",
+  "version": "1.6.6",
+  "description": "Antigravity desktop workbench with Mobile Link and a plugin center for optional features including managed agy-fast, workspace navigation, chat enhancements, themes and usage tracking.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Branch the current session from a previous turn",

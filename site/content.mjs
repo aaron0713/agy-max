@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.5 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.5.md#中文` },
+        { label: 'v1.6.6 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.6.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.5',
+          version: 'v1.6.6',
           tag: '最新',
+          title: '检索规则去重与侧栏状态修复',
+          highlights: [
+            '启用 agy-fast 托管版时，自动暂停重复的检索规则。需对话交互增强 3.0.7 或更高版本。',
+            '侧栏加载较晚时也能应用会话数量限制。修复当前会话在子任务结束后仍显示「运行中」的问题。',
+            'macOS 可识别改名后的 Antigravity。统计插件 3.0.9 另行修复周用量少算和刷新闪动。'
+          ]
+        },
+        {
+          version: 'v1.6.5',
+          tag: '',
           title: '适配 Antigravity 2.42，修复空白面板',
           highlights: [
             '适配 Antigravity 2.42。从设置打开 Max 时，不再出现空白面板或停在其他标签。',
@@ -826,7 +836,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.5 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.5.md#english` },
+        { label: 'Full v1.6.6 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.6.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -837,8 +847,18 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.5',
+          version: 'v1.6.6',
           tag: 'Latest',
+          title: 'Duplicate search rules and sidebar activity fixes',
+          highlights: [
+            'Managed agy-fast pauses the duplicate search rule with Chat Flow Enhancements 3.0.7 or later.',
+            'Conversation limits apply even when the sidebar loads late. Finished subagents no longer keep the current chat marked as running after its final answer.',
+            'macOS recognizes renamed Antigravity apps. Telemetry & Quota 3.0.9 separately fixes incomplete weekly totals and refresh flicker.'
+          ]
+        },
+        {
+          version: 'v1.6.5',
+          tag: '',
           title: 'Antigravity 2.42 support and the empty panel fix',
           highlights: [
             'Works with Antigravity 2.42. Opening Max from Settings no longer shows an empty panel or stays on another tab.',
