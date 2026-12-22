@@ -63,7 +63,7 @@ test('agent hooks a plugin declares are written to hooks.json and follow its set
   writeFileSync(join(dir, 'hooks.json'), JSON.stringify({ 'agy-max/cache-keepalive': { enabled: true }, 'someone-else': { enabled: true } }));
   const manifest = {
     agentHooks: {
-      guard: { setting: 'guardOn', events: { PreToolUse: [{ matcher: 'run_command', script: 'hooks/guard.mjs', timeout: 3 }], PostToolUse: [{ script: 'hooks/guard.mjs' }], Bogus: [{ script: 'x.mjs' }] } },
+      guard: { setting: 'guardOn', events: { PreToolUse: [{ matcher: 'run_command', script: 'hooks/guard.mjs', timeout: 3 }], PostToolUse: [{ script: 'hooks/guard.mjs' }], SessionStart: [{ script: 'hooks/start.mjs' }], Stop: [{ script: 'hooks/stop.mjs', timeout: 10 }], Bogus: [{ script: 'x.mjs' }] } },
       'Bad Name': { events: { PreToolUse: [{ script: 'hooks/x.mjs' }] } },
       escape: { events: { PreToolUse: [{ script: '../x.mjs' }] } }
     }
@@ -78,6 +78,13 @@ test('agent hooks a plugin declares are written to hooks.json and follow its set
   assert.match(pre.hooks[0].command, /decision/, 'a PreToolUse hook answers allow when the core is missing');
   assert.equal(entries['agy-max-plugin/notes/guard'].entry.PostToolUse[0].timeout, 5);
   assert.equal(entries['agy-max-plugin/notes/guard'].entry.Bogus, undefined);
+  // SessionStart and Stop are flat handler lists; their neutral answer is {} so a missing core never keeps the agent running.
+  const stop = entries['agy-max-plugin/notes/guard'].entry.Stop[0];
+  assert.equal(stop.type, 'command');
+  assert.equal(stop.timeout, 10);
+  assert.match(stop.command, / notes hooks\/stop\.mjs Stop$/);
+  assert.doesNotMatch(stop.command, /decision/);
+  assert.match(entries['agy-max-plugin/notes/guard'].entry.SessionStart[0].command, / notes hooks\/start\.mjs SessionStart$/);
 
   const plugin = { id: 'notes', dir: join(dir, 'notes'), manifest };
   syncRuntimeModuleIntegrations({ installedPluginDir: dir, plugins: [plugin], settings: { enabled: true, guardOn: true } });

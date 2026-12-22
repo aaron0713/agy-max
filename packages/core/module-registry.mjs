@@ -22,7 +22,8 @@ const LEGACY_RULE_FILES = Object.freeze(['agy-max-stage-updates.md', 'agy-max-ef
 const LEGACY_HOOK_ENTRIES = Object.freeze(['agy-max-telemetry', 'agy-max/cache-keepalive', 'agy-max/image-compact', 'agy-max-ssh-boundary']);
 const PLUGIN_RULE_PREFIX = 'agy-max-plugin-';
 const PLUGIN_HOOK_PREFIX = 'agy-max-plugin/';
-const HOOK_EVENTS = new Set(['PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse']);
+// The six events in Antigravity's hooks guide. SessionStart and Stop take a flat handler list, like the two Invocation events.
+const HOOK_EVENTS = new Set(['SessionStart', 'PreInvocation', 'PostInvocation', 'PreToolUse', 'PostToolUse', 'Stop']);
 const PLUGIN_FILE_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}(?:\/[A-Za-z0-9][A-Za-z0-9._-]{0,80}){0,3}$/;
 const HOOK_NAME_RE = /^[a-z0-9][a-z0-9-]{0,40}$/;
 
