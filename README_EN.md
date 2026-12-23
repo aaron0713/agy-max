@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.6 fixes duplicate search rules and stale sidebar activity.** Check for updates in the panel or install the [ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.6/agy-max-v1.6.6.zip) over your existing copy. Then choose **Update all** in the plugin center. [Release notes](docs/releases/v1.6.6.md#english)
+**v1.6.7 fixes a startup failure on Antigravity 2.43.0.** Check for updates in the Max panel. If you see `UP (xW,QJc)`, extract the [ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.7/agy-max-v1.6.7.zip), install over your current copy and restart Antigravity. [Release notes](docs/releases/v1.6.7.md#english)
 
 Colab SSH hosts: use Colab as a temporary SSH GPU host with its workspace, checkpoints and results persisted on Google Drive. Shutdown is manual by default. [Setup and runtime recovery guide (Chinese)](docs/colab-workspace.md).
 
@@ -92,7 +92,7 @@ A fresh installation includes only the core. The Plugin Marketplace offers five 
 ### Core
 
 - **Lightweight core + separate plugin repository (12 plugins)**: The core package no longer carries any plugin; plugins live in [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) and are released on their own. A fresh install has only the core; the Modules tab installs the recommended set (Telemetry, Chat Flow, Workspace Navigation, Localization, Memory Guard) in one click or plugins one by one. Each package's release signature is verified before install, each version runs from its own directory, and a version that fails to start rolls back. Offline, import a single plugin package or the full offline collection. Uninstalling stops the plugin before deleting its files and either keeps its settings (restored on reinstall) or purges them; unfinished cleanup is shown as pending and can be retried. After upgrading the core, installed plugins are switched to versions built for it automatically. Developer directories load only when mounted explicitly.
-- **Antigravity 2.35.1–2.42.0**. The panel supports versioned workbench scripts, sidebar actions and both local and SSH windows.
+- **Antigravity 2.35.1–2.43.0**. The panel supports versioned workbench scripts, sidebar actions and both local and SSH windows.
 - **Mobile Link (built in)**: Pair a phone from the top bar and it connects straight to this computer (peer-to-peer and end-to-end encrypted, through a relay when a direct path fails) to manage conversations and local files, without depending on your account's remote entitlement. Antigravity's own Remote Control goes through Google's cloud and follows your account; the two work side by side.
 - **Desktop Pet (optional plugin)**: A pixel puppy you can chat with anytime; it watches the progress of connected windows and alerts you outside the quiet hours you set. Its memory and notes stay in its own workspace and survive uninstalling the plugin.
 - **Managed `agy-fast` (optional plugin)**: Installing the Managed agy-fast plugin deploys and enables `agy-fast` (batched search, symbol outlines, atomic multi-file edits, concurrent checks, and startup snapshots); toggle it off anytime in Settings while keeping custom `*.local.md` rules. Uninstalling the plugin removes only the managed copy; your own `agy-fast` install is left alone.
@@ -189,6 +189,12 @@ Every setting applies live in **Antigravity Max -> Settings** and saves automati
 ---
 
 ## Changelog
+
+### v1.6.7
+
+- Fixed a startup error on Antigravity 2.43.0. Max could mistake a text input for a settings row and fail to open the panel. Thanks to [@aaron0713](https://github.com/aaron0713) for the fix.
+
+[Full v1.6.7 release notes](docs/releases/v1.6.7.md#english)
 
 ### v1.6.6
 

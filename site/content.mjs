@@ -38,7 +38,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: '切换浅色或深色主题',
     installNavCta: '安装',
     hero: {
-      badge: '已适配 Antigravity 2.35.1 – 2.42.0',
+      badge: '已适配 Antigravity 2.35.1 – 2.43.0',
       badgeNote: '零侵入本地插件',
       titleLine1: 'Antigravity 2.0 满血原生工作台',
       titleLine2: '装上即全能',
@@ -277,7 +277,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: '复制命令',
       links: [
         { label: '前往 GitHub Releases 下载 ZIP', href: RELEASES_URL },
-        { label: 'v1.6.6 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.6.md#中文` },
+        { label: 'v1.6.7 完整发布说明', href: `${REPO_URL}/blob/main/docs/releases/v1.6.7.md#中文` },
         { label: '阅读 Agent 安装规范', href: INSTALL_GUIDE_URL },
         { label: '查看 Prism 兼容说明', href: PRISM_DOC_URL }
       ]
@@ -288,8 +288,17 @@ export const SITE_CONTENT = {
       allReleasesLabel: '在 GitHub 查看全部版本',
       entries: [
         {
-          version: 'v1.6.6',
+          version: 'v1.6.7',
           tag: '最新',
+          title: '修复 Antigravity 2.43.0 上的启动错误',
+          highlights: [
+            'Max 现在能区分设置行和输入框，解决了出现 UP (xW,QJc) 报错后面板无法打开的问题。',
+            '若面板无法打开，请下载 ZIP 解压后覆盖安装，再重启 Antigravity。'
+          ]
+        },
+        {
+          version: 'v1.6.6',
+          tag: '',
           title: '检索规则去重与侧栏状态修复',
           highlights: [
             '启用 agy-fast 托管版时，自动暂停重复的检索规则。需对话交互增强 3.0.7 或更高版本。',
@@ -597,7 +606,7 @@ export const SITE_CONTENT = {
     themeToggleLabel: 'Toggle light or dark theme',
     installNavCta: 'Install',
     hero: {
-      badge: 'Ready for Antigravity 2.35.1 – 2.42.0',
+      badge: 'Ready for Antigravity 2.35.1 – 2.43.0',
       badgeNote: 'Non-invasive local plugin',
       titleLine1: 'The flagship native workbench',
       titleLine2: 'for Antigravity 2.0',
@@ -836,7 +845,7 @@ export const SITE_CONTENT = {
       copyCmdLabel: 'Copy command',
       links: [
         { label: 'Download ZIP on GitHub Releases', href: RELEASES_URL },
-        { label: 'Full v1.6.6 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.6.md#english` },
+        { label: 'Full v1.6.7 release notes', href: `${REPO_URL}/blob/main/docs/releases/v1.6.7.md#english` },
         { label: 'Read Agent installation guide', href: INSTALL_GUIDE_URL },
         { label: 'View Prism compatibility notes', href: PRISM_DOC_URL }
       ]
@@ -847,8 +856,17 @@ export const SITE_CONTENT = {
       allReleasesLabel: 'View all releases on GitHub',
       entries: [
         {
-          version: 'v1.6.6',
+          version: 'v1.6.7',
           tag: 'Latest',
+          title: 'Startup fix for Antigravity 2.43.0',
+          highlights: [
+            'Max now distinguishes settings rows from text inputs, fixing the UP (xW,QJc) error that prevented the panel from opening.',
+            'If the panel is unavailable, extract the ZIP, install over your current copy and restart Antigravity.'
+          ]
+        },
+        {
+          version: 'v1.6.6',
+          tag: '',
           title: 'Duplicate search rules and sidebar activity fixes',
           highlights: [
             'Managed agy-fast pauses the duplicate search rule with Chat Flow Enhancements 3.0.7 or later.',

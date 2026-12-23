@@ -28,7 +28,7 @@
   </p>
 </div>
 
-**v1.6.6 修复重复检索规则和侧栏状态。** 在面板内检查更新，或[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.6/agy-max-v1.6.6.zip) 解压后覆盖安装。再到插件中心选择「全部更新」。[完整发布说明](docs/releases/v1.6.6.md#中文)
+**v1.6.7 修复了 Antigravity 2.43.0 上 Max 无法启动的问题。** 面板能打开时可直接检查更新。若出现 `UP (xW,QJc)`，请[下载 ZIP](https://github.com/wangbingnan136/agy-max/releases/download/v1.6.7/agy-max-v1.6.7.zip) 解压后覆盖安装，再重启 Antigravity。[发布说明](docs/releases/v1.6.7.md#中文)
 
 Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保存工作目录、检查点与结果，默认手动关机。[使用说明与换机恢复](docs/colab-workspace.md)。
 
@@ -92,7 +92,7 @@ Colab SSH 主机：把 Colab 当作临时 GPU 主机，使用 Google Drive 保�
 ### 通用底座
 
 - **轻量核心 + 独立插件仓（12 个插件）**：核心安装包不再附带任何插件，插件放在独立的 [agy-max-plugins](https://github.com/wangbingnan136/agy-max-plugins) 仓库各自发版。新装只有核心，在「模块」页可一键安装推荐组合（统计与额度、对话增强、工作区导航、多语言、内存守护）或逐个选装；安装前校验发布签名，每个版本装进独立目录，更新失败自动回到上一版。断网时可导入离线包（单个插件或整套离线合集）。卸载时先停掉插件再删文件，可选保留配置（装回自动恢复）或彻底清除；清理没完成的项会标为「待清理」并可重试。老用户升级后，已装插件会自动换成适配新核心的版本。开发者需要显式挂载本地目录才会加载开发版。
-- **适配 Antigravity 2.35.1–2.42.0**。支持新版工作台脚本、侧栏操作和 SSH 远端窗口。
+- **适配 Antigravity 2.35.1–2.43.0**。支持新版工作台脚本、侧栏操作和 SSH 远端窗口。
 - **手机连接（内置）**：在顶栏配对手机后，手机直连这台电脑（点对点、端到端加密，直连不通时走中继），可管理会话和本机文件，不依赖账号的远程权限。官方 Remote Control 走 Google 云端并跟随账号，两者可以同时使用。
 - **桌面宠物（可选插件）**：一只像素小狗，可以随时和它对话，它会盯着已连接窗口的任务进度并按设置的免打扰时段提醒你；它的记忆和笔记保存在自己的工作区里，卸载插件不会删除。
 - **`agy-fast` 托管版（可选插件）**：安装「agy-fast 托管版」插件后自动部署并启用 `agy-fast`（并发批量搜索、符号大纲、多文件原子修改与启动快照），可在设置里一键关闭，保留自定义 `*.local.md` 规则；卸载这个插件只撤掉托管的副本，你自己装的 `agy-fast` 不受影响。
@@ -189,6 +189,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ---
 
 ## 更新日志
+
+### v1.6.7
+
+- 修复 Antigravity 2.43.0 上 Max 把输入框误认成设置行，导致面板无法打开的问题。感谢 [@aaron0713](https://github.com/aaron0713) 提供修复。
+
+[完整 v1.6.7 发布说明](docs/releases/v1.6.7.md#中文)
 
 ### v1.6.6
 
