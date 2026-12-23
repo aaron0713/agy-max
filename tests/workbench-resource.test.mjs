@@ -119,7 +119,8 @@ test('native-bindings resolves 2.41 CompactTooltip memo component and i18n sideb
     DS: () => ({ tooltipPlace: 1, secondaryAction: 1, 'main-row-trigger': 1 }),
     LG: () => ({ paddingClassName: 1, computedAriaLabel: 1, asChild: 1 }),
     fU: () => ({ onCheckedChange: 1, 'aria-describedby': 1, role:"switch" }),
-    cU: ({label:a}) => ({ a, rightElement: 1, extraContent: 1, descriptionId: 1 }),
+    cU: ({label:a,rightElement:b,extraContent:c,descriptionId:d}) => ({ a, b, c, d }),
+    QJc: ({label:a,description:b,placeholder:c}) => ({ label: a, description: b, descriptionId: 1, rightElement: 1, extraContent: c }),
     bU: () => 'agy-card bg-transparent rounded-xl border border-border overflow-hidden divide-y divide-border',
     dU: () => ({ headerRight: 1, defaultCollapsed: 1, forceExpanded: 1 }),
     ax: ({name:a}) => ({ a, cls: 'google-symbols', Icon: 1 }),
@@ -143,6 +144,8 @@ test('native-bindings resolves 2.41 CompactTooltip memo component and i18n sideb
   });
   vm.runInContext(bindingsSrc, ctx);
   const { bindings, names } = ctx.__agyResolveNativeBindings([]);
+  assert.equal(names.UP, 'cU');
+  assert.equal(bindings.UP, ctx.cU);
   assert.equal(names.Sy, 'JG');
   assert.equal(bindings.Sy, memoTooltip);
   assert.equal(names.sidebarItems, 'ndd');
