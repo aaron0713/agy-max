@@ -1,7 +1,7 @@
 {
   "name": "agy-max",
   "displayName": "Antigravity Max",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "description": "Antigravity desktop workbench with Mobile Link and a plugin center for optional features including managed agy-fast, workspace navigation, chat enhancements, themes and usage tracking.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
