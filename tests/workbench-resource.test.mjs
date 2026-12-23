@@ -121,6 +121,7 @@ test('native-bindings resolves 2.41 CompactTooltip memo component and i18n sideb
     fU: () => ({ onCheckedChange: 1, 'aria-describedby': 1, role:"switch" }),
     cU: ({label:a,rightElement:b,extraContent:c,descriptionId:d}) => ({ a, b, c, d }),
     QJc: ({label:a,description:b,placeholder:c}) => ({ label: a, description: b, descriptionId: 1, rightElement: 1, extraContent: c }),
+    RRef: ({label:a}, ref) => ({ ref, inner: ({rightElement:b,extraContent:c,descriptionId:d}) => ({ a, b, c, d }) }),
     bU: () => 'agy-card bg-transparent rounded-xl border border-border overflow-hidden divide-y divide-border',
     dU: () => ({ headerRight: 1, defaultCollapsed: 1, forceExpanded: 1 }),
     ax: ({name:a}) => ({ a, cls: 'google-symbols', Icon: 1 }),
